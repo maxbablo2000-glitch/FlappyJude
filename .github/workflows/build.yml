@@ -1,0 +1,1406 @@
+# Flappy Jude - builds the iPhone app (.ipa) on a free GitHub Mac.
+# The whole app is inside this one file.
+name: Build iPhone app
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - name: Write the app files
+        run: |
+          set -e
+          mkdir -p app
+          cd app
+          mkdir -p FlappyJude/Assets.xcassets/AppIcon.appiconset Support
+          cat > 'FlappyJude/FlappyJudeApp.swift' <<'FJ_FILE_END_0'
+          import SwiftUI
+
+          @main
+          struct FlappyJudeApp: App {
+              var body: some Scene {
+                  WindowGroup {
+                      ContentView()
+                          .preferredColorScheme(.light)
+                          .statusBarHidden(true)
+                          .persistentSystemOverlays(.hidden)
+                  }
+              }
+          }
+          FJ_FILE_END_0
+          cat > 'FlappyJude/ContentView.swift' <<'FJ_FILE_END_1'
+          import SwiftUI
+
+          struct ContentView: View {
+              @StateObject private var game = Game()
+              @StateObject private var board = Leaderboard()
+              @AppStorage("flappyjude.nickname") private var nickname: String = ""
+
+              @State private var editingName = false
+              @State private var showBoard = false
+              @State private var result: RunResult? = nil
+              @GestureState private var touching = false
+
+              private var askForName: Bool {
+                  nickname.isEmpty || editingName
+              }
+
+              var body: some View {
+                  ZStack {
+                      GameCanvas(game: game)
+                          .ignoresSafeArea()
+                          .contentShape(Rectangle())
+                          .gesture(
+                              DragGesture(minimumDistance: 0)
+                                  .updating($touching) { _, state, _ in
+                                      state = true
+                                  }
+                          )
+
+                      scoreOverlay
+                      readyOverlay
+                      gameOverOverlay
+                      nameOverlay
+                  }
+                  .onChange(of: touching) { isTouching in
+                      if isTouching {
+                          handleTap()
+                      }
+                  }
+                  .onChange(of: game.phase) { phase in
+                      if phase == .over {
+                          let newResult = board.record(name: nickname, score: game.score)
+                          withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                              result = newResult
+                          }
+                      }
+                  }
+                  .sheet(isPresented: $showBoard) {
+                      LeaderboardView(board: board, highlightID: result?.entryID)
+                  }
+                  .onAppear {
+                      game.startLoop()
+                  }
+                  .onDisappear {
+                      game.stopLoop()
+                  }
+              }
+
+              // MARK: Actions
+
+              private func handleTap() {
+                  guard !askForName, !showBoard else { return }
+                  game.tap()
+              }
+
+              private func playAgain() {
+                  result = nil
+                  game.reset()
+              }
+
+              // MARK: Overlays
+
+              @ViewBuilder
+              private var scoreOverlay: some View {
+                  if game.phase == .playing || game.phase == .falling {
+                      VStack {
+                          Text("\(game.score)")
+                              .font(.system(size: 68, weight: .black, design: .rounded))
+                              .foregroundColor(.white)
+                              .shadow(color: Color.black.opacity(0.55), radius: 0, x: 3, y: 4)
+                              .padding(.top, 24)
+                          Spacer()
+                      }
+                      .allowsHitTesting(false)
+                  }
+              }
+
+              @ViewBuilder
+              private var readyOverlay: some View {
+                  if game.phase == .ready && !askForName {
+                      VStack(spacing: 0) {
+                          VStack(spacing: 4) {
+                              Text("FLAPPY")
+                                  .font(.system(size: 30, weight: .black, design: .rounded))
+                              Text("JUDE")
+                                  .font(.system(size: 64, weight: .black, design: .rounded))
+                              Text("Tap anywhere to fly")
+                                  .font(.system(size: 17, weight: .bold, design: .rounded))
+                                  .padding(.top, 6)
+                          }
+                          .foregroundColor(.white)
+                          .shadow(color: Color.black.opacity(0.45), radius: 0, x: 2, y: 3)
+                          .padding(.top, 40)
+                          .allowsHitTesting(false)
+
+                          Spacer()
+
+                          VStack(spacing: 10) {
+                              Text("Playing as \(nickname)")
+                                  .font(.system(size: 16, weight: .bold, design: .rounded))
+                                  .foregroundColor(.white)
+                                  .shadow(color: Color.black.opacity(0.5), radius: 0, x: 1, y: 2)
+                                  .allowsHitTesting(false)
+
+                              HStack(spacing: 12) {
+                                  Button {
+                                      showBoard = true
+                                  } label: {
+                                      Label("Scores", systemImage: "trophy.fill")
+                                  }
+                                  .buttonStyle(ChunkyButtonStyle(color: Palette.orange))
+
+                                  Button {
+                                      editingName = true
+                                  } label: {
+                                      Label("Name", systemImage: "person.fill")
+                                  }
+                                  .buttonStyle(ChunkyButtonStyle(color: Palette.purple))
+                              }
+                          }
+                          .padding(.horizontal, 24)
+                          .padding(.bottom, 16)
+                      }
+                  }
+              }
+
+              @ViewBuilder
+              private var gameOverOverlay: some View {
+                  if game.phase == .over, let finished = result {
+                      GameOverPanel(result: finished,
+                                    onPlayAgain: playAgain,
+                                    onLeaderboard: { showBoard = true })
+                          .transition(.scale(scale: 0.85).combined(with: .opacity))
+                  }
+              }
+
+              @ViewBuilder
+              private var nameOverlay: some View {
+                  if askForName {
+                      NicknameView(startName: nickname,
+                                   canCancel: !nickname.isEmpty,
+                                   onSave: { newName in
+                                       nickname = newName
+                                       editingName = false
+                                   },
+                                   onCancel: {
+                                       editingName = false
+                                   })
+                  }
+              }
+          }
+          FJ_FILE_END_1
+          cat > 'FlappyJude/Game.swift' <<'FJ_FILE_END_2'
+          import SwiftUI
+          import UIKit
+
+          enum GamePhase {
+              case ready      // waiting for the first tap
+              case playing    // flying
+              case falling    // hit something, dropping to the ground
+              case over       // on the ground, results are showing
+          }
+
+          struct Pillar {
+              var x: CGFloat
+              var gapCenter: CGFloat
+              var scored: Bool = false
+          }
+
+          struct Cloud {
+              var x: CGFloat
+              var y: CGFloat
+              var scale: CGFloat
+              var speed: CGFloat
+          }
+
+          /// All the game rules: gravity, flapping, towers, score.
+          final class Game: NSObject, ObservableObject {
+
+              // MARK: Tuning - change these numbers to make it easier or harder
+              let gravity: CGFloat = 1500        // how fast Jude falls
+              let flapSpeed: CGFloat = -470      // how strong one tap is
+              let maxFallSpeed: CGFloat = 720
+              let judeRadius: CGFloat = 20
+              let pillarWidth: CGFloat = 74
+              let gapSize: CGFloat = 190         // bigger = easier
+              let pillarSpacing: CGFloat = 240   // space between towers
+              let startSpeed: CGFloat = 165      // gets a bit faster as you score
+              let groundHeight: CGFloat = 96
+
+              // MARK: State (the drawing code reads these)
+              private(set) var phase: GamePhase = .ready
+              private(set) var size: CGSize = .zero
+              private(set) var judeY: CGFloat = 300
+              private(set) var velocity: CGFloat = 0
+              private(set) var pillars: [Pillar] = []
+              private(set) var clouds: [Cloud] = []
+              private(set) var score: Int = 0
+              private(set) var groundScroll: CGFloat = 0
+              private(set) var time: Double = 0
+              private(set) var lastFlapTime: Double = -10
+
+              private var displayLink: CADisplayLink?
+              private var lastTimestamp: CFTimeInterval = 0
+              private let flapHaptic = UIImpactFeedbackGenerator(style: .light)
+              private let crashHaptic = UINotificationFeedbackGenerator()
+
+              var judeX: CGFloat { size.width * 0.3 }
+              var groundY: CGFloat { size.height - groundHeight }
+              var speed: CGFloat { startSpeed + CGFloat(min(score, 40)) * 2.5 }
+              private var restingY: CGFloat { size.height * 0.45 }
+
+              /// Tilt in radians: nose up when going up, nose down when falling.
+              var judeTilt: Double {
+                  if phase == .ready { return 0 }
+                  let tilt = Double(velocity / 650)
+                  return min(max(tilt, -0.45), 1.3)
+              }
+
+              /// 0...1, how far the wing is in its flap.
+              var wingFlap: Double {
+                  if phase == .ready {
+                      return (sin(time * 10) + 1) / 2
+                  }
+                  let since = time - lastFlapTime
+                  if since < 0.25 {
+                      return 1 - since / 0.25
+                  }
+                  return 0
+              }
+
+              // MARK: Game loop
+
+              func startLoop() {
+                  guard displayLink == nil else { return }
+                  let link = CADisplayLink(target: self, selector: #selector(step(_:)))
+                  link.add(to: .main, forMode: .common)
+                  displayLink = link
+                  lastTimestamp = 0
+              }
+
+              func stopLoop() {
+                  displayLink?.invalidate()
+                  displayLink = nil
+              }
+
+              func setSize(_ newSize: CGSize) {
+                  guard newSize.width > 0, newSize.height > 0 else { return }
+                  if newSize == size { return }
+                  size = newSize
+                  if clouds.isEmpty {
+                      makeClouds()
+                  }
+                  if phase == .ready {
+                      judeY = restingY
+                  }
+                  objectWillChange.send()
+              }
+
+              func reset() {
+                  phase = .ready
+                  velocity = 0
+                  pillars = []
+                  score = 0
+                  judeY = restingY
+                  objectWillChange.send()
+              }
+
+              func tap() {
+                  switch phase {
+                  case .ready:
+                      phase = .playing
+                      makeStartPillars()
+                      flap()
+                  case .playing:
+                      flap()
+                  case .falling, .over:
+                      break
+                  }
+              }
+
+              private func flap() {
+                  velocity = flapSpeed
+                  lastFlapTime = time
+                  flapHaptic.impactOccurred()
+              }
+
+              @objc private func step(_ link: CADisplayLink) {
+                  if lastTimestamp == 0 {
+                      lastTimestamp = link.timestamp
+                      return
+                  }
+                  var dt = CGFloat(link.timestamp - lastTimestamp)
+                  lastTimestamp = link.timestamp
+                  if dt <= 0 { return }
+                  if dt > 1.0 / 30.0 { dt = 1.0 / 30.0 }
+                  update(dt)
+                  objectWillChange.send()
+              }
+
+              private func update(_ dt: CGFloat) {
+                  guard size.width > 0 else { return }
+                  time += Double(dt)
+                  moveClouds(dt)
+
+                  switch phase {
+                  case .ready:
+                      judeY = restingY + CGFloat(sin(time * 3)) * 10
+                      scrollGround(dt)
+                  case .playing:
+                      fall(dt)
+                      scrollGround(dt)
+                      movePillars(dt)
+                      countScore()
+                      if isHittingSomething() {
+                          crash()
+                      }
+                  case .falling:
+                      fall(dt)
+                      if judeY + judeRadius >= groundY {
+                          judeY = groundY - judeRadius
+                          velocity = 0
+                          phase = .over
+                      }
+                  case .over:
+                      break
+                  }
+              }
+
+              private func fall(_ dt: CGFloat) {
+                  velocity = min(velocity + gravity * dt, maxFallSpeed)
+                  judeY += velocity * dt
+                  if judeY < judeRadius {
+                      judeY = judeRadius
+                      if velocity < 0 { velocity = 0 }
+                  }
+              }
+
+              private func scrollGround(_ dt: CGFloat) {
+                  groundScroll += speed * dt
+                  if groundScroll > 10_000 { groundScroll -= 10_000 }
+              }
+
+              // MARK: Towers
+
+              private func makeStartPillars() {
+                  pillars = []
+                  var x = size.width + 60
+                  var center = restingY
+                  for _ in 0..<5 {
+                      center = nextGapCenter(after: center)
+                      pillars.append(Pillar(x: x, gapCenter: center))
+                      x += pillarSpacing
+                  }
+              }
+
+              private func movePillars(_ dt: CGFloat) {
+                  for i in pillars.indices {
+                      pillars[i].x -= speed * dt
+                  }
+                  if let first = pillars.first, first.x + pillarWidth < -20 {
+                      pillars.removeFirst()
+                      if let last = pillars.last {
+                          pillars.append(Pillar(x: last.x + pillarSpacing,
+                                                gapCenter: nextGapCenter(after: last.gapCenter)))
+                      }
+                  }
+              }
+
+              /// Picks where the next gap is, never too far from the last one.
+              private func nextGapCenter(after previous: CGFloat) -> CGFloat {
+                  let highestCenter = gapSize / 2 + 60
+                  let lowestCenter = groundY - gapSize / 2 - 40
+                  guard lowestCenter > highestCenter else { return size.height / 2 }
+                  let maxJump: CGFloat = 180
+                  let low = max(highestCenter, previous - maxJump)
+                  let high = min(lowestCenter, previous + maxJump)
+                  guard high > low else {
+                      return min(max(previous, highestCenter), lowestCenter)
+                  }
+                  return CGFloat.random(in: low...high)
+              }
+
+              private func countScore() {
+                  for i in pillars.indices where !pillars[i].scored {
+                      if pillars[i].x + pillarWidth / 2 < judeX {
+                          pillars[i].scored = true
+                          score += 1
+                      }
+                  }
+              }
+
+              private func isHittingSomething() -> Bool {
+                  if judeY + judeRadius >= groundY { return true }
+                  let r = judeRadius * 0.8   // a little forgiving
+                  for p in pillars {
+                      let overlapsX = judeX + r > p.x && judeX - r < p.x + pillarWidth
+                      if overlapsX {
+                          let gapTop = p.gapCenter - gapSize / 2
+                          let gapBottom = p.gapCenter + gapSize / 2
+                          if judeY - r < gapTop || judeY + r > gapBottom {
+                              return true
+                          }
+                      }
+                  }
+                  return false
+              }
+
+              private func crash() {
+                  phase = .falling
+                  if velocity < 0 { velocity = 0 }
+                  crashHaptic.notificationOccurred(.error)
+              }
+
+              // MARK: Clouds
+
+              private func makeClouds() {
+                  clouds = []
+                  for i in 0..<5 {
+                      clouds.append(Cloud(
+                          x: CGFloat(i) * size.width / 4 + CGFloat.random(in: 0...60),
+                          y: CGFloat.random(in: 50...max(60, size.height * 0.42)),
+                          scale: CGFloat.random(in: 0.7...1.3),
+                          speed: CGFloat.random(in: 10...26)))
+                  }
+              }
+
+              private func moveClouds(_ dt: CGFloat) {
+                  for i in clouds.indices {
+                      clouds[i].x -= clouds[i].speed * dt
+                      if clouds[i].x < -140 {
+                          clouds[i].x = size.width + CGFloat.random(in: 40...200)
+                          clouds[i].y = CGFloat.random(in: 50...max(60, size.height * 0.42))
+                      }
+                  }
+              }
+          }
+          FJ_FILE_END_2
+          cat > 'FlappyJude/GameCanvas.swift' <<'FJ_FILE_END_3'
+          import SwiftUI
+
+          /// Draws the game every frame.
+          struct GameCanvas: View {
+              @ObservedObject var game: Game
+
+              var body: some View {
+                  GeometryReader { geo in
+                      Canvas { context, size in
+                          GameDrawing.draw(game: game, in: &context, size: size)
+                      }
+                      .onAppear {
+                          game.setSize(geo.size)
+                      }
+                      .onChange(of: geo.size) { newSize in
+                          game.setSize(newSize)
+                      }
+                  }
+              }
+          }
+
+          enum GameDrawing {
+              // Colors
+              static let skyTop = Color(red: 0.33, green: 0.70, blue: 0.97)
+              static let skyBottom = Color(red: 0.76, green: 0.92, blue: 1.0)
+              static let sun = Color(red: 1.0, green: 0.92, blue: 0.55)
+              static let hillFar = Color(red: 0.55, green: 0.82, blue: 0.62)
+              static let hillNear = Color(red: 0.42, green: 0.74, blue: 0.48)
+              static let outline = Color(red: 0.16, green: 0.12, blue: 0.20)
+              static let brick = Color(red: 0.84, green: 0.40, blue: 0.29)
+              static let brickLight = Color(red: 0.95, green: 0.55, blue: 0.42)
+              static let brickDark = Color(red: 0.66, green: 0.28, blue: 0.22)
+              static let mortar = Color(red: 0.55, green: 0.22, blue: 0.18)
+              static let stone = Color(red: 0.70, green: 0.70, blue: 0.76)
+              static let stoneLight = Color(red: 0.86, green: 0.86, blue: 0.90)
+              static let grass = Color(red: 0.36, green: 0.75, blue: 0.27)
+              static let grassLight = Color(red: 0.55, green: 0.88, blue: 0.40)
+              static let dirt = Color(red: 0.62, green: 0.43, blue: 0.27)
+              static let dirtDark = Color(red: 0.50, green: 0.33, blue: 0.20)
+              static let judeOrange = Color(red: 1.0, green: 0.62, blue: 0.16)
+              static let judeBelly = Color(red: 1.0, green: 0.85, blue: 0.55)
+              static let judeWing = Color(red: 0.98, green: 0.48, blue: 0.10)
+              static let judeLetter = Color(red: 0.80, green: 0.36, blue: 0.05)
+              static let beak = Color(red: 0.95, green: 0.25, blue: 0.20)
+
+              static func draw(game: Game, in ctx: inout GraphicsContext, size: CGSize) {
+                  let groundY = size.height - game.groundHeight
+                  drawSky(&ctx, size: size)
+                  drawClouds(&ctx, clouds: game.clouds)
+                  drawHills(&ctx, size: size, groundY: groundY)
+                  for p in game.pillars {
+                      drawPillar(&ctx, pillar: p, game: game, groundY: groundY)
+                  }
+                  drawGround(&ctx, size: size, groundY: groundY, scroll: game.groundScroll)
+                  drawJude(&ctx, game: game)
+              }
+
+              static func drawSky(_ ctx: inout GraphicsContext, size: CGSize) {
+                  let rect = CGRect(origin: .zero, size: size)
+                  ctx.fill(Path(rect), with: .linearGradient(
+                      Gradient(colors: [skyTop, skyBottom]),
+                      startPoint: CGPoint(x: 0, y: 0),
+                      endPoint: CGPoint(x: 0, y: size.height)))
+
+                  let sunRect = CGRect(x: size.width - 120, y: 90, width: 76, height: 76)
+                  ctx.fill(Path(ellipseIn: sunRect.insetBy(dx: -14, dy: -14)), with: .color(Color.white.opacity(0.25)))
+                  ctx.fill(Path(ellipseIn: sunRect), with: .color(sun))
+              }
+
+              static func drawClouds(_ ctx: inout GraphicsContext, clouds: [Cloud]) {
+                  for c in clouds {
+                      let s = c.scale
+                      var path = Path()
+                      path.addEllipse(in: CGRect(x: c.x, y: c.y, width: 70 * s, height: 34 * s))
+                      path.addEllipse(in: CGRect(x: c.x + 22 * s, y: c.y - 16 * s, width: 50 * s, height: 42 * s))
+                      path.addEllipse(in: CGRect(x: c.x + 44 * s, y: c.y - 2 * s, width: 56 * s, height: 32 * s))
+                      ctx.fill(path, with: .color(Color.white.opacity(0.9)))
+                  }
+              }
+
+              static func drawHills(_ ctx: inout GraphicsContext, size: CGSize, groundY: CGFloat) {
+                  var far = Path()
+                  far.addEllipse(in: CGRect(x: -size.width * 0.3, y: groundY - 120, width: size.width * 0.9, height: 260))
+                  far.addEllipse(in: CGRect(x: size.width * 0.4, y: groundY - 90, width: size.width * 0.9, height: 220))
+                  ctx.fill(far, with: .color(hillFar))
+
+                  var near = Path()
+                  near.addEllipse(in: CGRect(x: size.width * 0.05, y: groundY - 60, width: size.width * 0.7, height: 160))
+                  ctx.fill(near, with: .color(hillNear))
+              }
+
+              static func drawPillar(_ ctx: inout GraphicsContext, pillar p: Pillar, game: Game, groundY: CGFloat) {
+                  let w = game.pillarWidth
+                  let gapTop = p.gapCenter - game.gapSize / 2
+                  let gapBottom = p.gapCenter + game.gapSize / 2
+                  let capHeight: CGFloat = 26
+                  let overhang: CGFloat = 7
+
+                  let topBody = CGRect(x: p.x, y: -10, width: w, height: max(0, gapTop - capHeight + 10))
+                  let topCap = CGRect(x: p.x - overhang, y: gapTop - capHeight, width: w + overhang * 2, height: capHeight)
+                  let bottomCap = CGRect(x: p.x - overhang, y: gapBottom, width: w + overhang * 2, height: capHeight)
+                  let bottomBody = CGRect(x: p.x, y: gapBottom + capHeight, width: w,
+                                          height: max(0, groundY - gapBottom - capHeight))
+
+                  drawBricks(&ctx, rect: topBody)
+                  drawBricks(&ctx, rect: bottomBody)
+                  drawCap(&ctx, rect: topCap)
+                  drawCap(&ctx, rect: bottomCap)
+              }
+
+              static func drawBricks(_ ctx: inout GraphicsContext, rect: CGRect) {
+                  guard rect.height > 0 else { return }
+                  ctx.fill(Path(rect), with: .color(brick))
+                  ctx.fill(Path(CGRect(x: rect.minX + 6, y: rect.minY, width: 8, height: rect.height)), with: .color(brickLight))
+                  ctx.fill(Path(CGRect(x: rect.maxX - 12, y: rect.minY, width: 12, height: rect.height)), with: .color(brickDark))
+
+                  let rowHeight: CGFloat = 20
+                  var lines = Path()
+                  var rowTop = rect.minY
+                  var row = 0
+                  while rowTop < rect.maxY {
+                      let rowBottom = min(rowTop + rowHeight, rect.maxY)
+                      if rowBottom < rect.maxY {
+                          lines.move(to: CGPoint(x: rect.minX, y: rowBottom))
+                          lines.addLine(to: CGPoint(x: rect.maxX, y: rowBottom))
+                      }
+                      let jointX = rect.minX + (row % 2 == 0 ? rect.width * 0.33 : rect.width * 0.66)
+                      lines.move(to: CGPoint(x: jointX, y: rowTop))
+                      lines.addLine(to: CGPoint(x: jointX, y: rowBottom))
+                      rowTop += rowHeight
+                      row += 1
+                  }
+                  ctx.stroke(lines, with: .color(mortar), lineWidth: 2)
+                  ctx.stroke(Path(rect), with: .color(outline), lineWidth: 3)
+              }
+
+              static func drawCap(_ ctx: inout GraphicsContext, rect: CGRect) {
+                  let path = Path(roundedRect: rect, cornerRadius: 5)
+                  ctx.fill(path, with: .color(stone))
+                  ctx.fill(Path(CGRect(x: rect.minX + 5, y: rect.minY + 5, width: rect.width - 10, height: 6)),
+                           with: .color(stoneLight))
+                  ctx.stroke(path, with: .color(outline), lineWidth: 3)
+              }
+
+              static func drawGround(_ ctx: inout GraphicsContext, size: CGSize, groundY: CGFloat, scroll: CGFloat) {
+                  let dirtRect = CGRect(x: 0, y: groundY, width: size.width, height: size.height - groundY)
+                  ctx.fill(Path(dirtRect), with: .color(dirt))
+
+                  let grassHeight: CGFloat = 16
+                  ctx.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: grassHeight)), with: .color(grass))
+
+                  let tile: CGFloat = 40
+                  let shift = scroll.truncatingRemainder(dividingBy: tile)
+                  var drips = Path()
+                  var specks = Path()
+                  var x = -shift - tile
+                  while x < size.width + tile {
+                      drips.addRect(CGRect(x: x, y: groundY + grassHeight, width: 14, height: 8))
+                      drips.addRect(CGRect(x: x + 24, y: groundY + grassHeight, width: 8, height: 5))
+                      specks.addRect(CGRect(x: x + 8, y: groundY + 38, width: 6, height: 6))
+                      specks.addRect(CGRect(x: x + 28, y: groundY + 62, width: 6, height: 6))
+                      x += tile
+                  }
+                  ctx.fill(drips, with: .color(grass))
+                  ctx.fill(specks, with: .color(dirtDark))
+                  ctx.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: 4)), with: .color(grassLight))
+
+                  var edge = Path()
+                  edge.move(to: CGPoint(x: 0, y: groundY))
+                  edge.addLine(to: CGPoint(x: size.width, y: groundY))
+                  ctx.stroke(edge, with: .color(outline), lineWidth: 3)
+              }
+
+              static func drawJude(_ ctx: inout GraphicsContext, game: Game) {
+                  let r = game.judeRadius
+                  let tilt = game.judeTilt
+                  let flap = game.wingFlap
+                  let cx = game.judeX
+                  let cy = game.judeY
+
+                  ctx.drawLayer { layer in
+                      layer.translateBy(x: cx, y: cy)
+                      layer.rotate(by: .radians(tilt))
+
+                      // body
+                      let body = Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
+                      layer.fill(body, with: .color(judeOrange))
+                      layer.fill(Path(ellipseIn: CGRect(x: -r * 0.7, y: r * 0.05, width: r * 1.3, height: r * 0.85)),
+                                 with: .color(judeBelly))
+                      layer.draw(Text("J")
+                                  .font(.system(size: r * 0.75, weight: .black, design: .rounded))
+                                  .foregroundColor(judeLetter),
+                                 at: CGPoint(x: -r * 0.05, y: r * 0.47))
+                      layer.stroke(body, with: .color(outline), lineWidth: 3)
+
+                      // eye
+                      let eye = CGRect(x: r * 0.12, y: -r * 0.72, width: r * 0.78, height: r * 0.78)
+                      layer.fill(Path(ellipseIn: eye), with: .color(Color.white))
+                      layer.stroke(Path(ellipseIn: eye), with: .color(outline), lineWidth: 2.5)
+                      layer.fill(Path(ellipseIn: CGRect(x: r * 0.45, y: -r * 0.48, width: r * 0.32, height: r * 0.36)),
+                                 with: .color(outline))
+
+                      // beak
+                      var beakPath = Path()
+                      beakPath.move(to: CGPoint(x: r * 0.75, y: -r * 0.05))
+                      beakPath.addLine(to: CGPoint(x: r * 1.35, y: r * 0.12))
+                      beakPath.addLine(to: CGPoint(x: r * 0.75, y: r * 0.32))
+                      beakPath.closeSubpath()
+                      layer.fill(beakPath, with: .color(beak))
+                      layer.stroke(beakPath, with: .color(outline), lineWidth: 2.5)
+
+                      // wing
+                      layer.drawLayer { wingLayer in
+                          wingLayer.translateBy(x: -r * 0.35, y: r * 0.05)
+                          wingLayer.rotate(by: .radians(-0.9 * flap + 0.2))
+                          let wing = Path(ellipseIn: CGRect(x: -r * 0.75, y: -r * 0.28, width: r * 0.95, height: r * 0.58))
+                          wingLayer.fill(wing, with: .color(judeWing))
+                          wingLayer.stroke(wing, with: .color(outline), lineWidth: 2.5)
+                      }
+                  }
+              }
+          }
+          FJ_FILE_END_3
+          cat > 'FlappyJude/Screens.swift' <<'FJ_FILE_END_4'
+          import SwiftUI
+
+          enum Palette {
+              static let ink = Color(red: 0.16, green: 0.12, blue: 0.20)
+              static let orange = Color(red: 1.0, green: 0.55, blue: 0.16)
+              static let purple = Color(red: 0.49, green: 0.36, blue: 0.93)
+              static let green = Color(red: 0.20, green: 0.72, blue: 0.40)
+              static let gray = Color(red: 0.55, green: 0.55, blue: 0.60)
+              static let gold = Color(red: 1.0, green: 0.76, blue: 0.10)
+              static let silver = Color(red: 0.66, green: 0.69, blue: 0.75)
+              static let bronze = Color(red: 0.82, green: 0.52, blue: 0.28)
+          }
+
+          /// Big chunky game-style button.
+          struct ChunkyButtonStyle: ButtonStyle {
+              var color: Color
+
+              func makeBody(configuration: Configuration) -> some View {
+                  configuration.label
+                      .font(.system(size: 18, weight: .heavy, design: .rounded))
+                      .foregroundColor(.white)
+                      .frame(maxWidth: .infinity)
+                      .padding(.vertical, 14)
+                      .background(
+                          ZStack {
+                              RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                  .fill(Palette.ink)
+                                  .offset(y: configuration.isPressed ? 1 : 4)
+                              RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                  .fill(color)
+                              RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                  .stroke(Palette.ink, lineWidth: 3)
+                          }
+                      )
+                      .offset(y: configuration.isPressed ? 3 : 0)
+              }
+          }
+
+          /// Small colored pill with an icon.
+          struct Badge: View {
+              let text: String
+              let systemImage: String
+              let color: Color
+
+              var body: some View {
+                  Label(text, systemImage: systemImage)
+                      .font(.system(size: 16, weight: .heavy, design: .rounded))
+                      .foregroundColor(.white)
+                      .padding(.horizontal, 14)
+                      .padding(.vertical, 8)
+                      .background(Capsule().fill(color))
+              }
+          }
+
+          // MARK: - Game over
+
+          struct GameOverPanel: View {
+              let result: RunResult
+              let onPlayAgain: () -> Void
+              let onLeaderboard: () -> Void
+
+              var body: some View {
+                  ZStack {
+                      Color.black.opacity(0.3)
+                          .ignoresSafeArea()
+
+                      VStack(spacing: 16) {
+                          Text("GAME OVER")
+                              .font(.system(size: 34, weight: .black, design: .rounded))
+                              .foregroundColor(Palette.ink)
+
+                          HStack(spacing: 0) {
+                              statBox(title: "SCORE", value: result.score)
+                              statBox(title: "BEST", value: result.best)
+                          }
+
+                          if result.isNewBest {
+                              Badge(text: "New personal best!", systemImage: "star.fill", color: Palette.orange)
+                          }
+
+                          if let place = result.place {
+                              Badge(text: place == 1 ? "#1 on the leaderboard!" : "#\(place) on the leaderboard",
+                                    systemImage: "trophy.fill",
+                                    color: Palette.purple)
+                          }
+
+                          VStack(spacing: 12) {
+                              Button(action: onPlayAgain) {
+                                  Label("Play again", systemImage: "arrow.clockwise")
+                              }
+                              .buttonStyle(ChunkyButtonStyle(color: Palette.green))
+
+                              Button(action: onLeaderboard) {
+                                  Label("Leaderboard", systemImage: "trophy.fill")
+                              }
+                              .buttonStyle(ChunkyButtonStyle(color: Palette.orange))
+                          }
+                          .padding(.top, 4)
+                      }
+                      .padding(24)
+                      .frame(maxWidth: 340)
+                      .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.white))
+                      .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Palette.ink, lineWidth: 3))
+                      .padding(24)
+                  }
+              }
+
+              private func statBox(title: String, value: Int) -> some View {
+                  VStack(spacing: 2) {
+                      Text(title)
+                          .font(.system(size: 14, weight: .heavy, design: .rounded))
+                          .foregroundColor(Palette.gray)
+                      Text("\(value)")
+                          .font(.system(size: 44, weight: .black, design: .rounded))
+                          .foregroundColor(Palette.ink)
+                  }
+                  .frame(maxWidth: .infinity)
+              }
+          }
+
+          // MARK: - Nickname
+
+          struct NicknameView: View {
+              let startName: String
+              let canCancel: Bool
+              let onSave: (String) -> Void
+              let onCancel: () -> Void
+
+              @State private var text = ""
+              @FocusState private var fieldFocused: Bool
+
+              private var cleaned: String {
+                  text.trimmingCharacters(in: .whitespacesAndNewlines)
+              }
+
+              var body: some View {
+                  ZStack {
+                      Color.black.opacity(0.4)
+                          .ignoresSafeArea()
+
+                      VStack(spacing: 14) {
+                          Image(systemName: "person.crop.circle.fill")
+                              .font(.system(size: 54))
+                              .foregroundColor(Palette.purple)
+
+                          Text("Pick a nickname")
+                              .font(.system(size: 26, weight: .black, design: .rounded))
+                              .foregroundColor(Palette.ink)
+
+                          Text("It shows up on the leaderboard.")
+                              .font(.system(size: 15, weight: .semibold, design: .rounded))
+                              .foregroundColor(Palette.gray)
+
+                          TextField("Nickname", text: $text)
+                              .font(.system(size: 22, weight: .bold, design: .rounded))
+                              .foregroundColor(Palette.ink)
+                              .multilineTextAlignment(.center)
+                              .textInputAutocapitalization(.never)
+                              .autocorrectionDisabled()
+                              .submitLabel(.done)
+                              .focused($fieldFocused)
+                              .onSubmit(save)
+                              .padding(.vertical, 12)
+                              .background(RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                  .fill(Color(white: 0.93)))
+                              .onChange(of: text) { newValue in
+                                  if newValue.count > 12 {
+                                      text = String(newValue.prefix(12))
+                                  }
+                              }
+
+                          HStack(spacing: 12) {
+                              if canCancel {
+                                  Button("Cancel", action: onCancel)
+                                      .buttonStyle(ChunkyButtonStyle(color: Palette.gray))
+                              }
+                              Button("Save", action: save)
+                                  .buttonStyle(ChunkyButtonStyle(color: Palette.green))
+                                  .disabled(cleaned.isEmpty)
+                                  .opacity(cleaned.isEmpty ? 0.5 : 1)
+                          }
+                          .padding(.top, 4)
+                      }
+                      .padding(24)
+                      .frame(maxWidth: 340)
+                      .background(RoundedRectangle(cornerRadius: 28, style: .continuous).fill(Color.white))
+                      .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(Palette.ink, lineWidth: 3))
+                      .padding(24)
+                  }
+                  .onAppear {
+                      text = startName
+                      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                          fieldFocused = true
+                      }
+                  }
+              }
+
+              private func save() {
+                  guard !cleaned.isEmpty else { return }
+                  onSave(cleaned)
+              }
+          }
+
+          // MARK: - Leaderboard
+
+          struct LeaderboardView: View {
+              @ObservedObject var board: Leaderboard
+              let highlightID: UUID?
+
+              @Environment(\.dismiss) private var dismiss
+              @State private var askClear = false
+
+              var body: some View {
+                  NavigationStack {
+                      Group {
+                          if board.entries.isEmpty {
+                              VStack(spacing: 12) {
+                                  Image(systemName: "trophy")
+                                      .font(.system(size: 56))
+                                      .foregroundColor(Palette.orange)
+                                  Text("No scores yet")
+                                      .font(.system(size: 22, weight: .black, design: .rounded))
+                                      .foregroundColor(Palette.ink)
+                                  Text("Play a round to get on the board!")
+                                      .font(.system(size: 16, weight: .semibold, design: .rounded))
+                                      .foregroundColor(Palette.gray)
+                              }
+                              .frame(maxWidth: .infinity, maxHeight: .infinity)
+                          } else {
+                              List {
+                                  ForEach(Array(board.entries.enumerated()), id: \.element.id) { index, entry in
+                                      row(place: index + 1, entry: entry)
+                                          .listRowBackground(entry.id == highlightID
+                                                             ? Palette.orange.opacity(0.18)
+                                                             : Color.white)
+                                  }
+                              }
+                          }
+                      }
+                      .navigationTitle("Leaderboard")
+                      .toolbar {
+                          ToolbarItem(placement: .confirmationAction) {
+                              Button("Done") {
+                                  dismiss()
+                              }
+                          }
+                          ToolbarItem(placement: .cancellationAction) {
+                              Button("Clear") {
+                                  askClear = true
+                              }
+                              .disabled(board.entries.isEmpty)
+                          }
+                      }
+                      .confirmationDialog("Delete all scores?", isPresented: $askClear, titleVisibility: .visible) {
+                          Button("Delete all scores", role: .destructive) {
+                              board.clear()
+                          }
+                      }
+                  }
+                  .preferredColorScheme(.light)
+              }
+
+              private func row(place: Int, entry: ScoreEntry) -> some View {
+                  HStack(spacing: 14) {
+                      Text("\(place)")
+                          .font(.system(size: 17, weight: .black, design: .rounded))
+                          .foregroundColor(place <= 3 ? Color.white : Palette.ink)
+                          .frame(width: 36, height: 36)
+                          .background(Circle().fill(placeColor(place)))
+
+                      VStack(alignment: .leading, spacing: 2) {
+                          Text(entry.name)
+                              .font(.system(size: 18, weight: .bold, design: .rounded))
+                              .foregroundColor(Palette.ink)
+                          Text(entry.date, style: .date)
+                              .font(.system(size: 13, weight: .medium, design: .rounded))
+                              .foregroundColor(Palette.gray)
+                      }
+
+                      Spacer()
+
+                      Text("\(entry.score)")
+                          .font(.system(size: 26, weight: .black, design: .rounded))
+                          .foregroundColor(Palette.ink)
+                  }
+                  .padding(.vertical, 4)
+              }
+
+              private func placeColor(_ place: Int) -> Color {
+                  switch place {
+                  case 1: return Palette.gold
+                  case 2: return Palette.silver
+                  case 3: return Palette.bronze
+                  default: return Color(white: 0.9)
+                  }
+              }
+          }
+          FJ_FILE_END_4
+          cat > 'FlappyJude/Leaderboard.swift' <<'FJ_FILE_END_5'
+          import Foundation
+
+          /// One line on the leaderboard.
+          struct ScoreEntry: Codable, Identifiable, Equatable {
+              var id: UUID
+              var name: String
+              var score: Int
+              var date: Date
+          }
+
+          /// What happened in the round that just ended.
+          struct RunResult {
+              var score: Int
+              var best: Int
+              var isNewBest: Bool
+              var place: Int?
+              var entryID: UUID?
+          }
+
+          /// Top 10 scores and everyone's personal best, saved on the phone.
+          final class Leaderboard: ObservableObject {
+              static let maxEntries = 10
+
+              @Published private(set) var entries: [ScoreEntry] = []
+              private var bests: [String: Int] = [:]
+
+              private let entriesKey = "flappyjude.leaderboard.v1"
+              private let bestsKey = "flappyjude.bests.v1"
+
+              init() {
+                  let defaults = UserDefaults.standard
+                  if let data = defaults.data(forKey: entriesKey),
+                     let saved = try? JSONDecoder().decode([ScoreEntry].self, from: data) {
+                      entries = saved
+                  }
+                  if let saved = defaults.dictionary(forKey: bestsKey) as? [String: Int] {
+                      bests = saved
+                  }
+              }
+
+              func personalBest(for name: String) -> Int {
+                  bests[name.lowercased()] ?? 0
+              }
+
+              /// Saves a finished round and says how it went.
+              func record(name: String, score: Int) -> RunResult {
+                  let oldBest = personalBest(for: name)
+                  let isNewBest = score > oldBest
+                  if isNewBest {
+                      bests[name.lowercased()] = score
+                  }
+
+                  var place: Int? = nil
+                  var entryID: UUID? = nil
+
+                  if score > 0 {
+                      let entry = ScoreEntry(id: UUID(), name: name, score: score, date: Date())
+                      var list = entries
+                      list.append(entry)
+                      list.sort { first, second in
+                          if first.score != second.score {
+                              return first.score > second.score
+                          }
+                          return first.date < second.date
+                      }
+                      if list.count > Leaderboard.maxEntries {
+                          list = Array(list.prefix(Leaderboard.maxEntries))
+                      }
+                      entries = list
+                      if let index = list.firstIndex(where: { $0.id == entry.id }) {
+                          place = index + 1
+                          entryID = entry.id
+                      }
+                  }
+
+                  save()
+                  return RunResult(score: score,
+                                   best: max(oldBest, score),
+                                   isNewBest: isNewBest,
+                                   place: place,
+                                   entryID: entryID)
+              }
+
+              func clear() {
+                  entries = []
+                  bests = [:]
+                  save()
+              }
+
+              private func save() {
+                  let defaults = UserDefaults.standard
+                  if let data = try? JSONEncoder().encode(entries) {
+                      defaults.set(data, forKey: entriesKey)
+                  }
+                  defaults.set(bests, forKey: bestsKey)
+              }
+          }
+          FJ_FILE_END_5
+          cat > 'FlappyJude/Assets.xcassets/Contents.json' <<'FJ_FILE_END_6'
+          {
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          FJ_FILE_END_6
+          cat > 'FlappyJude/Assets.xcassets/AppIcon.appiconset/Contents.json' <<'FJ_FILE_END_7'
+          {
+            "images" : [
+              {
+                "filename" : "icon-1024.png",
+                "idiom" : "universal",
+                "platform" : "ios",
+                "size" : "1024x1024"
+              }
+            ],
+            "info" : {
+              "author" : "xcode",
+              "version" : 1
+            }
+          }
+          FJ_FILE_END_7
+          cat > 'Support/Info.plist' <<'FJ_FILE_END_8'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+              <key>CFBundleDevelopmentRegion</key>
+              <string>en</string>
+              <key>CFBundleDisplayName</key>
+              <string>Flappy Jude</string>
+              <key>CFBundleExecutable</key>
+              <string>$(EXECUTABLE_NAME)</string>
+              <key>CFBundleIdentifier</key>
+              <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+              <key>CFBundleInfoDictionaryVersion</key>
+              <string>6.0</string>
+              <key>CFBundleName</key>
+              <string>$(PRODUCT_NAME)</string>
+              <key>CFBundlePackageType</key>
+              <string>APPL</string>
+              <key>CFBundleShortVersionString</key>
+              <string>1.0</string>
+              <key>CFBundleVersion</key>
+              <string>1</string>
+              <key>LSRequiresIPhoneOS</key>
+              <true/>
+              <key>UIApplicationSceneManifest</key>
+              <dict>
+                  <key>UIApplicationSupportsMultipleScenes</key>
+                  <false/>
+              </dict>
+              <key>UILaunchScreen</key>
+              <dict/>
+              <key>UIRequiresFullScreen</key>
+              <true/>
+              <key>UIStatusBarHidden</key>
+              <true/>
+              <key>UIUserInterfaceStyle</key>
+              <string>Light</string>
+              <key>UISupportedInterfaceOrientations</key>
+              <array>
+                  <string>UIInterfaceOrientationPortrait</string>
+              </array>
+              <key>UISupportedInterfaceOrientations~ipad</key>
+              <array>
+                  <string>UIInterfaceOrientationPortrait</string>
+              </array>
+          </dict>
+          </plist>
+          FJ_FILE_END_8
+          cat > 'project.yml' <<'FJ_FILE_END_9'
+          name: FlappyJude
+          options:
+            bundleIdPrefix: com.t4nkist
+          targets:
+            FlappyJude:
+              type: application
+              platform: iOS
+              deploymentTarget: "16.0"
+              sources:
+                - path: FlappyJude
+              settings:
+                base:
+                  PRODUCT_NAME: FlappyJude
+                  PRODUCT_BUNDLE_IDENTIFIER: com.t4nkist.flappyjude
+                  INFOPLIST_FILE: Support/Info.plist
+                  GENERATE_INFOPLIST_FILE: "NO"
+                  MARKETING_VERSION: "1.0"
+                  CURRENT_PROJECT_VERSION: "1"
+                  SWIFT_VERSION: "5.0"
+                  SWIFT_STRICT_CONCURRENCY: minimal
+                  TARGETED_DEVICE_FAMILY: "1"
+                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+                  ENABLE_PREVIEWS: "NO"
+                  CODE_SIGN_STYLE: Manual
+                  CODE_SIGN_IDENTITY: ""
+                  CODE_SIGNING_REQUIRED: "NO"
+                  CODE_SIGNING_ALLOWED: "NO"
+                  DEVELOPMENT_TEAM: ""
+          FJ_FILE_END_9
+          cat > make_icon.py <<'FJ_ICON_END'
+          """Draws the Flappy Jude app icon (1024x1024, no transparency).
+
+          Usage: python3 make_icon.py <output.png>
+          If Pillow is missing, it writes a plain orange icon so the build still works.
+          """
+          import sys
+
+          OUT = sys.argv[1]
+
+
+          def plain_icon(path):
+              import struct
+              import zlib
+              size = 1024
+              row = b"\x00" + bytes([255, 158, 41]) * size
+              raw = row * size
+
+              def chunk(kind, data):
+                  c = struct.pack(">I", len(data)) + kind + data
+                  return c + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+              png = b"\x89PNG\r\n\x1a\n"
+              png += chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+              png += chunk(b"IDAT", zlib.compress(raw, 9))
+              png += chunk(b"IEND", b"")
+              with open(path, "wb") as f:
+                  f.write(png)
+              print("Pillow not found - wrote a plain orange icon")
+
+
+          try:
+              from PIL import Image, ImageDraw, ImageFont
+          except ImportError:
+              plain_icon(OUT)
+              sys.exit(0)
+
+          S = 2048  # draw big, shrink at the end for smooth edges
+          img = Image.new("RGB", (S, S))
+          d = ImageDraw.Draw(img)
+          ink = (41, 31, 51)
+
+          # sky gradient
+          top, bottom = (84, 178, 247), (194, 235, 255)
+          for y in range(S):
+              t = y / S
+              c = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
+              d.line([(0, y), (S, y)], fill=c)
+
+
+          def cloud(x, y, s):
+              for (dx, dy, w, h) in [(0, 0, 280, 136), (88, -64, 200, 168), (176, -8, 224, 128)]:
+                  d.ellipse([x + dx * s, y + dy * s, x + (dx + w) * s, y + (dy + h) * s], fill=(255, 255, 255))
+
+
+          cloud(140, 300, 1.2)
+          cloud(1250, 520, 0.9)
+
+          # ground
+          gy = 1640
+          d.rectangle([0, gy, S, S], fill=(158, 110, 69))
+          d.rectangle([0, gy, S, gy + 64], fill=(92, 191, 69))
+          for x in range(0, S, 160):
+              d.rectangle([x, gy + 64, x + 56, gy + 96], fill=(92, 191, 69))
+              d.rectangle([x + 32, gy + 170, x + 56, gy + 194], fill=(128, 84, 51))
+          d.rectangle([0, gy, S, gy + 14], fill=(140, 224, 102))
+          d.line([(0, gy), (S, gy)], fill=ink, width=12)
+
+          # brick towers on the right
+          tx, tw = 1560, 300
+          gap_bottom = 1060
+          d.rectangle([tx, gap_bottom + 100, tx + tw, gy], fill=(214, 102, 74), outline=ink, width=12)
+          d.rectangle([tx + 24, gap_bottom + 100, tx + 56, gy], fill=(242, 140, 107))
+          for i, y in enumerate(range(gap_bottom + 180, gy, 80)):
+              d.line([(tx, y), (tx + tw, y)], fill=(140, 56, 46), width=8)
+              jx = tx + (100 if i % 2 == 0 else 200)
+              d.line([(jx, y - 80), (jx, y)], fill=(140, 56, 46), width=8)
+          d.rounded_rectangle([tx - 28, gap_bottom, tx + tw + 28, gap_bottom + 104], radius=20,
+                              fill=(179, 179, 194), outline=ink, width=12)
+          d.rectangle([tx, -20, tx + tw, 300], fill=(214, 102, 74), outline=ink, width=12)
+          d.rectangle([tx + 24, 0, tx + 56, 300], fill=(242, 140, 107))
+          d.rounded_rectangle([tx - 28, 300, tx + tw + 28, 404], radius=20,
+                              fill=(179, 179, 194), outline=ink, width=12)
+
+          # Jude
+          J = Image.new("RGBA", (1400, 1400), (0, 0, 0, 0))
+          j = ImageDraw.Draw(J)
+          cx, cy, r = 700, 700, 460
+          j.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 158, 41), outline=ink, width=36)
+          j.ellipse([cx - r * 0.7, cy + r * 0.05, cx + r * 0.6, cy + r * 0.9], fill=(255, 217, 140))
+
+          font = None
+          for path in ["/System/Library/Fonts/Supplemental/Arial Rounded Bold.ttf",
+                       "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+                       "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]:
+              try:
+                  font = ImageFont.truetype(path, 300)
+                  break
+              except OSError:
+                  pass
+          if font is not None:
+              j.text((cx - r * 0.05, cy + r * 0.47), "J", fill=(204, 92, 13), font=font, anchor="mm")
+
+          j.ellipse([cx - r, cy - r, cx + r, cy + r], outline=ink, width=36)
+          e = [cx + r * 0.12, cy - r * 0.72, cx + r * 0.9, cy + r * 0.06]
+          j.ellipse(e, fill=(255, 255, 255), outline=ink, width=26)
+          j.ellipse([cx + r * 0.45, cy - r * 0.48, cx + r * 0.77, cy - r * 0.12], fill=ink)
+          beak = [(cx + r * 0.75, cy - r * 0.05), (cx + r * 1.38, cy + r * 0.13), (cx + r * 0.75, cy + r * 0.34)]
+          j.polygon(beak, fill=(242, 64, 51))
+          j.line(beak + [beak[0]], fill=ink, width=26, joint="curve")
+
+          W = Image.new("RGBA", (1400, 1400), (0, 0, 0, 0))
+          w = ImageDraw.Draw(W)
+          w.ellipse([700 - r * 0.75, 700 - r * 0.28, 700 + r * 0.2, 700 + r * 0.3],
+                    fill=(250, 122, 26), outline=ink, width=26)
+          W = W.rotate(25, center=(700, 700), resample=Image.BICUBIC)
+          J.alpha_composite(W, dest=(int(-r * 0.35), int(r * 0.05)))
+          J = J.rotate(12, resample=Image.BICUBIC)
+          img.paste(J, (180, 380), J)
+
+          img = img.resize((1024, 1024), Image.LANCZOS)
+          img.save(OUT, "PNG")
+          print("Icon saved:", OUT)
+          FJ_ICON_END
+          echo 'App files written:'
+          find . -type f | sort
+
+      - name: Draw the app icon
+        working-directory: app
+        run: |
+          python3 -m venv /tmp/iconenv && /tmp/iconenv/bin/pip install --quiet pillow || echo "Could not install Pillow"
+          PY=python3
+          if /tmp/iconenv/bin/python -c "import PIL" 2>/dev/null; then PY=/tmp/iconenv/bin/python; fi
+          $PY make_icon.py FlappyJude/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+          rm make_icon.py
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Make the Xcode project
+        working-directory: app
+        run: xcodegen generate
+
+      - name: Build the app
+        working-directory: app
+        run: |
+          set -o pipefail
+          build_app() {
+            xcodebuild \
+              -project FlappyJude.xcodeproj \
+              -target FlappyJude \
+              -configuration Release \
+              -sdk iphoneos \
+              SYMROOT="$PWD/build" \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGN_IDENTITY="" \
+              build 2>&1 | tee build.log
+          }
+          if ! build_app; then
+            if grep -qi "is not installed" build.log; then
+              echo "The iPhone tools are missing on this Mac. Downloading them, then trying again..."
+              xcodebuild -downloadPlatform iOS
+              build_app
+            else
+              echo ""
+              echo "================ ERRORS ================"
+              grep -E "error:" build.log | head -n 40 || true
+              echo "========================================"
+              echo "::error::Build failed. Copy the lines between the ==== bars and send them to Claude."
+              exit 1
+            fi
+          fi
+
+      - name: Pack it into an .ipa
+        working-directory: app
+        run: |
+          APP="build/Release-iphoneos/FlappyJude.app"
+          if [ ! -d "$APP" ]; then
+            APP=$(find build -type d -name "FlappyJude.app" | head -n 1)
+          fi
+          echo "App found at: $APP"
+          rm -rf ipa
+          mkdir -p ipa/Payload
+          cp -R "$APP" ipa/Payload/
+          cd ipa
+          zip -qry ../../FlappyJude.ipa Payload
+          cd ../..
+          ls -lh FlappyJude.ipa
+
+      - name: Upload the .ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlappyJude-ipa
+          path: FlappyJude.ipa
+          retention-days: 30
