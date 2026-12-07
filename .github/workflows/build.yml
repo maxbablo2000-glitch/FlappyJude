@@ -209,6 +209,7 @@ jobs:
               var x: CGFloat
               var gapCenter: CGFloat
               var scored: Bool = false
+              var seed: Int = Int.random(in: 0...999)
           }
 
           struct Cloud {
@@ -226,8 +227,9 @@ jobs:
               let flapSpeed: CGFloat = -470      // how strong one tap is
               let maxFallSpeed: CGFloat = 720
               let judeRadius: CGFloat = 20
-              let pillarWidth: CGFloat = 74
-              let gapSize: CGFloat = 190         // bigger = easier
+              let pillarWidth: CGFloat = 72      // dripstone width (12 pixels of 6)
+              let tipLength: CGFloat = 60        // the pointy end of the dripstone
+              let gapSize: CGFloat = 180         // space between the two points, bigger = easier
               let pillarSpacing: CGFloat = 240   // space between towers
               let startSpeed: CGFloat = 165      // gets a bit faster as you score
               let groundHeight: CGFloat = 96
@@ -257,8 +259,8 @@ jobs:
               /// Tilt in radians: nose up when going up, nose down when falling.
               var judeTilt: Double {
                   if phase == .ready { return 0 }
-                  let tilt = Double(velocity / 650)
-                  return min(max(tilt, -0.45), 1.3)
+                  let tilt = Double(velocity / 900)
+                  return min(max(tilt, -0.35), 0.8)
               }
 
               /// 0...1, how far the wing is in its flap.
@@ -382,7 +384,7 @@ jobs:
 
               private func scrollGround(_ dt: CGFloat) {
                   groundScroll += speed * dt
-                  if groundScroll > 10_000 { groundScroll -= 10_000 }
+                  if groundScroll > 1_000_000 { groundScroll -= 1_000_000 }
               }
 
               // MARK: Towers
@@ -413,8 +415,8 @@ jobs:
 
               /// Picks where the next gap is, never too far from the last one.
               private func nextGapCenter(after previous: CGFloat) -> CGFloat {
-                  let highestCenter = gapSize / 2 + 60
-                  let lowestCenter = groundY - gapSize / 2 - 40
+                  let highestCenter = gapSize / 2 + 90
+                  let lowestCenter = groundY - gapSize / 2 - 90
                   guard lowestCenter > highestCenter else { return size.height / 2 }
                   let maxJump: CGFloat = 180
                   let low = max(highestCenter, previous - maxJump)
@@ -434,17 +436,34 @@ jobs:
                   }
               }
 
+              /// Checks Jude against the ground and the dripstone (thick part + pointy tip).
               private func isHittingSomething() -> Bool {
                   if judeY + judeRadius >= groundY { return true }
                   let r = judeRadius * 0.8   // a little forgiving
+                  let half = pillarWidth / 2
+                  let tipHalf = half - 6
                   for p in pillars {
-                      let overlapsX = judeX + r > p.x && judeX - r < p.x + pillarWidth
-                      if overlapsX {
-                          let gapTop = p.gapCenter - gapSize / 2
-                          let gapBottom = p.gapCenter + gapSize / 2
-                          if judeY - r < gapTop || judeY + r > gapBottom {
-                              return true
-                          }
+                      let dx = abs(judeX - (p.x + half))
+                      if dx >= half + r { continue }
+                      let gapTop = p.gapCenter - gapSize / 2
+                      let gapBottom = p.gapCenter + gapSize / 2
+
+                      // hanging dripstone: thick part, then a point ending at gapTop
+                      let topTipStart = gapTop - tipLength
+                      if judeY - r < topTipStart { return true }
+                      if judeY - r < gapTop {
+                          let y = max(judeY - r, topTipStart)
+                          let width = tipHalf * (gapTop - y) / tipLength
+                          if dx < width + r { return true }
+                      }
+
+                      // standing dripstone: point starts at gapBottom, thick part below
+                      let bottomTipEnd = gapBottom + tipLength
+                      if judeY + r > bottomTipEnd { return true }
+                      if judeY + r > gapBottom {
+                          let y = min(judeY + r, bottomTipEnd)
+                          let width = tipHalf * (y - gapBottom) / tipLength
+                          if dx < width + r { return true }
                       }
                   }
                   return false
@@ -502,203 +521,296 @@ jobs:
               }
           }
 
+          extension Color {
+              init(hex: UInt32) {
+                  self.init(red: Double((hex >> 16) & 0xFF) / 255,
+                            green: Double((hex >> 8) & 0xFF) / 255,
+                            blue: Double(hex & 0xFF) / 255)
+              }
+          }
+
           enum GameDrawing {
-              // Colors
-              static let skyTop = Color(red: 0.33, green: 0.70, blue: 0.97)
-              static let skyBottom = Color(red: 0.76, green: 0.92, blue: 1.0)
-              static let sun = Color(red: 1.0, green: 0.92, blue: 0.55)
-              static let hillFar = Color(red: 0.55, green: 0.82, blue: 0.62)
-              static let hillNear = Color(red: 0.42, green: 0.74, blue: 0.48)
-              static let outline = Color(red: 0.16, green: 0.12, blue: 0.20)
-              static let brick = Color(red: 0.84, green: 0.40, blue: 0.29)
-              static let brickLight = Color(red: 0.95, green: 0.55, blue: 0.42)
-              static let brickDark = Color(red: 0.66, green: 0.28, blue: 0.22)
-              static let mortar = Color(red: 0.55, green: 0.22, blue: 0.18)
-              static let stone = Color(red: 0.70, green: 0.70, blue: 0.76)
-              static let stoneLight = Color(red: 0.86, green: 0.86, blue: 0.90)
-              static let grass = Color(red: 0.36, green: 0.75, blue: 0.27)
-              static let grassLight = Color(red: 0.55, green: 0.88, blue: 0.40)
-              static let dirt = Color(red: 0.62, green: 0.43, blue: 0.27)
-              static let dirtDark = Color(red: 0.50, green: 0.33, blue: 0.20)
-              static let judeOrange = Color(red: 1.0, green: 0.62, blue: 0.16)
-              static let judeBelly = Color(red: 1.0, green: 0.85, blue: 0.55)
-              static let judeWing = Color(red: 0.98, green: 0.48, blue: 0.10)
-              static let judeLetter = Color(red: 0.80, green: 0.36, blue: 0.05)
-              static let beak = Color(red: 0.95, green: 0.25, blue: 0.20)
+              // Jude's head, 8 x 8 pixels
+              static let judeFace: [[UInt32]] = [
+                  [0x3a3789, 0x3a3789, 0x343272, 0x3a4389, 0x3a4389, 0x3a4389, 0x343272, 0x3a3789],
+                  [0x3a3789, 0x3a4389, 0x3a4389, 0x3a4389, 0x3a4389, 0x3a4389, 0x3a4389, 0x3a3789],
+                  [0x000000, 0x000000, 0x000000, 0x3a4389, 0x3a4389, 0x000000, 0x000000, 0x000000],
+                  [0x000000, 0xffffff, 0xffffff, 0x3a4389, 0x3a4389, 0xffffff, 0xffffff, 0x000000],
+                  [0x000000, 0xffffff, 0xff0079, 0x3a4389, 0x3a4389, 0xff0079, 0xffffff, 0x000000],
+                  [0x3a3789, 0xa3a2a2, 0xa3a2a2, 0x000000, 0x000000, 0xa3a2a2, 0xa3a2a2, 0x3a3789],
+                  [0x28274b, 0x919090, 0x919090, 0x919090, 0x919090, 0x919090, 0x919090, 0x28274b],
+                  [0x311f3c, 0x180f18, 0x180f18, 0x180f18, 0x180f18, 0x180f18, 0x180f18, 0x311f3c],
+              ]
+              static let judeColors: [[Color]] = judeFace.map { row in row.map { Color(hex: $0) } }
+
+              // Sunrise sky
+              static let skyStops: [Gradient.Stop] = [
+                  .init(color: Color(hex: 0x23244f), location: 0.0),
+                  .init(color: Color(hex: 0x4b3a78), location: 0.30),
+                  .init(color: Color(hex: 0xc0567a), location: 0.58),
+                  .init(color: Color(hex: 0xf5875a), location: 0.78),
+                  .init(color: Color(hex: 0xffc062), location: 1.0),
+              ]
+              static let sunGlow = Color(hex: 0xffd27a)
+              static let sunEdge = Color(hex: 0xffcf4a)
+              static let sunCore = Color(hex: 0xfff4b8)
+              static let cloudTop = Color(hex: 0xffe3e0)
+              static let cloudBottom = Color(hex: 0xf2a7a8)
+              static let mountainFar = Color(hex: 0x7a4f8a)
+              static let mountainNear = Color(hex: 0x4a3263)
+              static let outline = Color(hex: 0x1e1726)
+
+              // Pointed dripstone
+              static let dripMid = Color(hex: 0x8c6e5c)
+              static let dripLight = Color(hex: 0xae8f78)
+              static let dripDark = Color(hex: 0x6a5244)
+              static let dripEdge = Color(hex: 0x4a382e)
+
+              // Grass block ground
+              static let grass = Color(hex: 0x5cad3c)
+              static let grassLight = Color(hex: 0x7ccf52)
+              static let grassDark = Color(hex: 0x468a2c)
+              static let dirt = Color(hex: 0x8a5d3b)
+              static let dirtDark = Color(hex: 0x6b4529)
+              static let dirtLight = Color(hex: 0xa0704a)
+
+              static let pixel: CGFloat = 6
 
               static func draw(game: Game, in ctx: inout GraphicsContext, size: CGSize) {
                   let groundY = size.height - game.groundHeight
-                  drawSky(&ctx, size: size)
+                  drawSky(&ctx, size: size, groundY: groundY)
                   drawClouds(&ctx, clouds: game.clouds)
-                  drawHills(&ctx, size: size, groundY: groundY)
+                  drawMountains(&ctx, size: size, groundY: groundY, scroll: game.groundScroll)
                   for p in game.pillars {
-                      drawPillar(&ctx, pillar: p, game: game, groundY: groundY)
+                      drawDripstones(&ctx, pillar: p, game: game, groundY: groundY)
                   }
                   drawGround(&ctx, size: size, groundY: groundY, scroll: game.groundScroll)
                   drawJude(&ctx, game: game)
               }
 
-              static func drawSky(_ ctx: inout GraphicsContext, size: CGSize) {
+              // MARK: Sky
+
+              static func drawSky(_ ctx: inout GraphicsContext, size: CGSize, groundY: CGFloat) {
                   let rect = CGRect(origin: .zero, size: size)
                   ctx.fill(Path(rect), with: .linearGradient(
-                      Gradient(colors: [skyTop, skyBottom]),
+                      Gradient(stops: skyStops),
                       startPoint: CGPoint(x: 0, y: 0),
-                      endPoint: CGPoint(x: 0, y: size.height)))
+                      endPoint: CGPoint(x: 0, y: groundY)))
 
-                  let sunRect = CGRect(x: size.width - 120, y: 90, width: 76, height: 76)
-                  ctx.fill(Path(ellipseIn: sunRect.insetBy(dx: -14, dy: -14)), with: .color(Color.white.opacity(0.25)))
-                  ctx.fill(Path(ellipseIn: sunRect), with: .color(sun))
+                  // square Minecraft-style sun with a blocky glow
+                  let sunSize: CGFloat = 66
+                  let sx = size.width * 0.70
+                  let sy = groundY - 190
+                  for (grow, alpha) in [(CGFloat(60), 0.12), (CGFloat(36), 0.18), (CGFloat(16), 0.28)] {
+                      let s = sunSize + grow * 2
+                      ctx.fill(Path(CGRect(x: sx - s / 2, y: sy - s / 2, width: s, height: s)),
+                               with: .color(sunGlow.opacity(alpha)))
+                  }
+                  ctx.fill(Path(CGRect(x: sx - sunSize / 2, y: sy - sunSize / 2, width: sunSize, height: sunSize)),
+                           with: .color(sunEdge))
+                  let core = sunSize - 18
+                  ctx.fill(Path(CGRect(x: sx - core / 2, y: sy - core / 2, width: core, height: core)),
+                           with: .color(sunCore))
               }
 
               static func drawClouds(_ ctx: inout GraphicsContext, clouds: [Cloud]) {
                   for c in clouds {
-                      let s = c.scale
-                      var path = Path()
-                      path.addEllipse(in: CGRect(x: c.x, y: c.y, width: 70 * s, height: 34 * s))
-                      path.addEllipse(in: CGRect(x: c.x + 22 * s, y: c.y - 16 * s, width: 50 * s, height: 42 * s))
-                      path.addEllipse(in: CGRect(x: c.x + 44 * s, y: c.y - 2 * s, width: 56 * s, height: 32 * s))
-                      ctx.fill(path, with: .color(Color.white.opacity(0.9)))
+                      let b = (12 * c.scale).rounded()   // block size
+                      var top = Path()
+                      top.addRect(CGRect(x: c.x, y: c.y, width: b * 8, height: b))
+                      top.addRect(CGRect(x: c.x + b * 2, y: c.y - b, width: b * 4, height: b))
+                      var bottom = Path()
+                      bottom.addRect(CGRect(x: c.x - b, y: c.y + b, width: b * 10, height: b))
+                      ctx.fill(top, with: .color(cloudTop.opacity(0.92)))
+                      ctx.fill(bottom, with: .color(cloudBottom.opacity(0.9)))
                   }
               }
 
-              static func drawHills(_ ctx: inout GraphicsContext, size: CGSize, groundY: CGFloat) {
-                  var far = Path()
-                  far.addEllipse(in: CGRect(x: -size.width * 0.3, y: groundY - 120, width: size.width * 0.9, height: 260))
-                  far.addEllipse(in: CGRect(x: size.width * 0.4, y: groundY - 90, width: size.width * 0.9, height: 220))
-                  ctx.fill(far, with: .color(hillFar))
-
-                  var near = Path()
-                  near.addEllipse(in: CGRect(x: size.width * 0.05, y: groundY - 60, width: size.width * 0.7, height: 160))
-                  ctx.fill(near, with: .color(hillNear))
+              /// Blocky mountains that slide slowly (far ones slower).
+              static func drawMountains(_ ctx: inout GraphicsContext, size: CGSize, groundY: CGFloat, scroll: CGFloat) {
+                  drawMountainLayer(&ctx, size: size, groundY: groundY, offset: scroll * 0.08,
+                                    base: 150, wave: 70, color: mountainFar, salt: 0.0)
+                  drawMountainLayer(&ctx, size: size, groundY: groundY, offset: scroll * 0.2,
+                                    base: 80, wave: 50, color: mountainNear, salt: 2.7)
               }
 
-              static func drawPillar(_ ctx: inout GraphicsContext, pillar p: Pillar, game: Game, groundY: CGFloat) {
-                  let w = game.pillarWidth
+              static func drawMountainLayer(_ ctx: inout GraphicsContext, size: CGSize, groundY: CGFloat,
+                                            offset: CGFloat, base: CGFloat, wave: CGFloat,
+                                            color: Color, salt: Double) {
+                  let col: CGFloat = 24
+                  let first = Int((offset / col).rounded(.down))
+                  let shift = offset - CGFloat(first) * col
+                  var path = Path()
+                  var i = 0
+                  var x = -shift
+                  while x < size.width + col {
+                      let n = Double(first + i)
+                      let bump1: Double = sin(n * 0.35 + salt) * Double(wave) * 0.6
+                      let bump2: Double = sin(n * 0.9 + salt * 2) * Double(wave) * 0.4
+                      let h: Double = Double(base) + bump1 + bump2
+                      let height = (CGFloat(h) / 12).rounded() * 12
+                      path.addRect(CGRect(x: x, y: groundY - height, width: col + 0.5, height: height + 2))
+                      x += col
+                      i += 1
+                  }
+                  ctx.fill(path, with: .color(color))
+              }
+
+              // MARK: Pointed dripstone
+
+              static func shade(forColumn c: Int) -> Int {
+                  // 0 = edge, 1 = dark, 2 = mid, 3 = light
+                  let pattern = [0, 2, 3, 2, 1, 2, 3, 3, 2, 1, 2, 0]
+                  return pattern[min(max(c, 0), pattern.count - 1)]
+              }
+
+              static func color(forShade s: Int) -> Color {
+                  switch s {
+                  case 0: return dripEdge
+                  case 1: return dripDark
+                  case 3: return dripLight
+                  default: return dripMid
+                  }
+              }
+
+              static func drawDripstones(_ ctx: inout GraphicsContext, pillar p: Pillar, game: Game, groundY: CGFloat) {
                   let gapTop = p.gapCenter - game.gapSize / 2
                   let gapBottom = p.gapCenter + game.gapSize / 2
-                  let capHeight: CGFloat = 26
-                  let overhang: CGFloat = 7
+                  let tip = game.tipLength
 
-                  let topBody = CGRect(x: p.x, y: -10, width: w, height: max(0, gapTop - capHeight + 10))
-                  let topCap = CGRect(x: p.x - overhang, y: gapTop - capHeight, width: w + overhang * 2, height: capHeight)
-                  let bottomCap = CGRect(x: p.x - overhang, y: gapBottom, width: w + overhang * 2, height: capHeight)
-                  let bottomBody = CGRect(x: p.x, y: gapBottom + capHeight, width: w,
-                                          height: max(0, groundY - gapBottom - capHeight))
-
-                  drawBricks(&ctx, rect: topBody)
-                  drawBricks(&ctx, rect: bottomBody)
-                  drawCap(&ctx, rect: topCap)
-                  drawCap(&ctx, rect: bottomCap)
-              }
-
-              static func drawBricks(_ ctx: inout GraphicsContext, rect: CGRect) {
-                  guard rect.height > 0 else { return }
-                  ctx.fill(Path(rect), with: .color(brick))
-                  ctx.fill(Path(CGRect(x: rect.minX + 6, y: rect.minY, width: 8, height: rect.height)), with: .color(brickLight))
-                  ctx.fill(Path(CGRect(x: rect.maxX - 12, y: rect.minY, width: 12, height: rect.height)), with: .color(brickDark))
-
-                  let rowHeight: CGFloat = 20
-                  var lines = Path()
-                  var rowTop = rect.minY
-                  var row = 0
-                  while rowTop < rect.maxY {
-                      let rowBottom = min(rowTop + rowHeight, rect.maxY)
-                      if rowBottom < rect.maxY {
-                          lines.move(to: CGPoint(x: rect.minX, y: rowBottom))
-                          lines.addLine(to: CGPoint(x: rect.maxX, y: rowBottom))
-                      }
-                      let jointX = rect.minX + (row % 2 == 0 ? rect.width * 0.33 : rect.width * 0.66)
-                      lines.move(to: CGPoint(x: jointX, y: rowTop))
-                      lines.addLine(to: CGPoint(x: jointX, y: rowBottom))
-                      rowTop += rowHeight
-                      row += 1
+                  // hanging from the top
+                  let topBodyEnd = gapTop - tip
+                  if topBodyEnd > -12 {
+                      drawDripBody(&ctx, x: p.x, top: -12, bottom: topBodyEnd, seed: p.seed)
                   }
-                  ctx.stroke(lines, with: .color(mortar), lineWidth: 2)
-                  ctx.stroke(Path(rect), with: .color(outline), lineWidth: 3)
+                  drawDripTip(&ctx, x: p.x, start: topBodyEnd, pointingDown: true)
+
+                  // standing on the ground
+                  let bottomBodyStart = gapBottom + tip
+                  drawDripTip(&ctx, x: p.x, start: gapBottom, pointingDown: false)
+                  if bottomBodyStart < groundY {
+                      drawDripBody(&ctx, x: p.x, top: bottomBodyStart, bottom: groundY, seed: p.seed + 7)
+                  }
               }
 
-              static func drawCap(_ ctx: inout GraphicsContext, rect: CGRect) {
-                  let path = Path(roundedRect: rect, cornerRadius: 5)
-                  ctx.fill(path, with: .color(stone))
-                  ctx.fill(Path(CGRect(x: rect.minX + 5, y: rect.minY + 5, width: rect.width - 10, height: 6)),
-                           with: .color(stoneLight))
-                  ctx.stroke(path, with: .color(outline), lineWidth: 3)
+              static func drawDripBody(_ ctx: inout GraphicsContext, x: CGFloat, top: CGFloat, bottom: CGFloat, seed: Int) {
+                  let P = pixel
+                  let height = bottom - top
+                  guard height > 0 else { return }
+
+                  var paths = [Path(), Path(), Path(), Path()]
+                  for c in 0..<12 {
+                      paths[shade(forColumn: c)].addRect(CGRect(x: x + CGFloat(c) * P, y: top, width: P, height: height))
+                  }
+                  // little spots so it looks like stone
+                  let rows = Int((height / P).rounded(.up))
+                  for r in 0..<rows {
+                      for c in 1..<11 {
+                          let h = (r * 7 + c * 13 + seed * 31) % 11
+                          if h == 0 || h == 6 {
+                              let rect = CGRect(x: x + CGFloat(c) * P, y: top + CGFloat(r) * P,
+                                                width: P, height: min(P, bottom - (top + CGFloat(r) * P)))
+                              paths[h == 0 ? 1 : 3].addRect(rect)
+                          }
+                      }
+                  }
+                  for s in 0..<4 {
+                      ctx.fill(paths[s], with: .color(color(forShade: s)))
+                  }
               }
+
+              /// The pointy end: 5 steps, each 2 pixels tall and 2 pixels thinner.
+              static func drawDripTip(_ ctx: inout GraphicsContext, x: CGFloat, start: CGFloat, pointingDown: Bool) {
+                  let P = pixel
+                  var paths = [Path(), Path(), Path(), Path()]
+                  for k in 0..<5 {
+                      let widthInPixels = pointingDown ? 10 - 2 * k : 2 + 2 * k
+                      let firstCol = (12 - widthInPixels) / 2
+                      let y = start + CGFloat(k) * P * 2
+                      for c in firstCol..<(firstCol + widthInPixels) {
+                          var s = shade(forColumn: c)
+                          if c == firstCol || c == firstCol + widthInPixels - 1 { s = 0 }
+                          paths[s].addRect(CGRect(x: x + CGFloat(c) * P, y: y, width: P, height: P * 2))
+                      }
+                  }
+                  for s in 0..<4 {
+                      ctx.fill(paths[s], with: .color(color(forShade: s)))
+                  }
+              }
+
+              // MARK: Ground
 
               static func drawGround(_ ctx: inout GraphicsContext, size: CGSize, groundY: CGFloat, scroll: CGFloat) {
-                  let dirtRect = CGRect(x: 0, y: groundY, width: size.width, height: size.height - groundY)
-                  ctx.fill(Path(dirtRect), with: .color(dirt))
+                  let P = pixel
+                  ctx.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: size.height - groundY)),
+                           with: .color(dirt))
+                  ctx.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: P * 2)), with: .color(grass))
 
-                  let grassHeight: CGFloat = 16
-                  ctx.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: grassHeight)), with: .color(grass))
-
-                  let tile: CGFloat = 40
-                  let shift = scroll.truncatingRemainder(dividingBy: tile)
-                  var drips = Path()
-                  var specks = Path()
-                  var x = -shift - tile
-                  while x < size.width + tile {
-                      drips.addRect(CGRect(x: x, y: groundY + grassHeight, width: 14, height: 8))
-                      drips.addRect(CGRect(x: x + 24, y: groundY + grassHeight, width: 8, height: 5))
-                      specks.addRect(CGRect(x: x + 8, y: groundY + 38, width: 6, height: 6))
-                      specks.addRect(CGRect(x: x + 28, y: groundY + 62, width: 6, height: 6))
-                      x += tile
+                  let tile = P * 8   // one block
+                  let blocksMoved = Int((scroll / tile).rounded(.down))
+                  let shift = scroll - CGFloat(blocksMoved) * tile
+                  var grassBits = Path()
+                  var grassHi = Path()
+                  var dirtDarkBits = Path()
+                  var dirtLightBits = Path()
+                  var bx = -shift
+                  var b = 0
+                  while bx < size.width + tile {
+                      let block = blocksMoved + b
+                      for c in 0..<8 {
+                          let h = (block * 17 + c * 29) % 7
+                          let px = bx + CGFloat(c) * P
+                          if h < 3 {
+                              grassBits.addRect(CGRect(x: px, y: groundY + P * 2, width: P, height: P * CGFloat(h % 2 + 1)))
+                          }
+                          if h == 4 {
+                              grassHi.addRect(CGRect(x: px, y: groundY, width: P, height: P))
+                          }
+                          for r in 4..<14 {
+                              let d = (block * 13 + c * 7 + r * 19) % 9
+                              let rect = CGRect(x: px, y: groundY + CGFloat(r) * P, width: P, height: P)
+                              if d == 0 { dirtDarkBits.addRect(rect) }
+                              if d == 5 { dirtLightBits.addRect(rect) }
+                          }
+                      }
+                      bx += tile
+                      b += 1
                   }
-                  ctx.fill(drips, with: .color(grass))
-                  ctx.fill(specks, with: .color(dirtDark))
-                  ctx.fill(Path(CGRect(x: 0, y: groundY, width: size.width, height: 4)), with: .color(grassLight))
+                  ctx.fill(grassBits, with: .color(grass))
+                  ctx.fill(grassHi, with: .color(grassLight))
+                  ctx.fill(dirtDarkBits, with: .color(dirtDark))
+                  ctx.fill(dirtLightBits, with: .color(dirtLight))
 
                   var edge = Path()
                   edge.move(to: CGPoint(x: 0, y: groundY))
                   edge.addLine(to: CGPoint(x: size.width, y: groundY))
-                  ctx.stroke(edge, with: .color(outline), lineWidth: 3)
+                  ctx.stroke(edge, with: .color(grassDark), lineWidth: 2)
               }
+
+              // MARK: Jude
 
               static func drawJude(_ ctx: inout GraphicsContext, game: Game) {
                   let r = game.judeRadius
                   let tilt = game.judeTilt
-                  let flap = game.wingFlap
+                  let squish = CGFloat(game.wingFlap)
                   let cx = game.judeX
                   let cy = game.judeY
+                  let px = (r * 2) / 8
 
                   ctx.drawLayer { layer in
                       layer.translateBy(x: cx, y: cy)
                       layer.rotate(by: .radians(tilt))
+                      layer.scaleBy(x: 1 + 0.06 * squish, y: 1 - 0.08 * squish)
 
-                      // body
-                      let body = Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2))
-                      layer.fill(body, with: .color(judeOrange))
-                      layer.fill(Path(ellipseIn: CGRect(x: -r * 0.7, y: r * 0.05, width: r * 1.3, height: r * 0.85)),
-                                 with: .color(judeBelly))
-                      layer.draw(Text("J")
-                                  .font(.system(size: r * 0.75, weight: .black, design: .rounded))
-                                  .foregroundColor(judeLetter),
-                                 at: CGPoint(x: -r * 0.05, y: r * 0.47))
-                      layer.stroke(body, with: .color(outline), lineWidth: 3)
-
-                      // eye
-                      let eye = CGRect(x: r * 0.12, y: -r * 0.72, width: r * 0.78, height: r * 0.78)
-                      layer.fill(Path(ellipseIn: eye), with: .color(Color.white))
-                      layer.stroke(Path(ellipseIn: eye), with: .color(outline), lineWidth: 2.5)
-                      layer.fill(Path(ellipseIn: CGRect(x: r * 0.45, y: -r * 0.48, width: r * 0.32, height: r * 0.36)),
+                      // dark border so the head stands out
+                      layer.fill(Path(CGRect(x: -r - 2, y: -r - 2, width: r * 2 + 4, height: r * 2 + 4)),
                                  with: .color(outline))
-
-                      // beak
-                      var beakPath = Path()
-                      beakPath.move(to: CGPoint(x: r * 0.75, y: -r * 0.05))
-                      beakPath.addLine(to: CGPoint(x: r * 1.35, y: r * 0.12))
-                      beakPath.addLine(to: CGPoint(x: r * 0.75, y: r * 0.32))
-                      beakPath.closeSubpath()
-                      layer.fill(beakPath, with: .color(beak))
-                      layer.stroke(beakPath, with: .color(outline), lineWidth: 2.5)
-
-                      // wing
-                      layer.drawLayer { wingLayer in
-                          wingLayer.translateBy(x: -r * 0.35, y: r * 0.05)
-                          wingLayer.rotate(by: .radians(-0.9 * flap + 0.2))
-                          let wing = Path(ellipseIn: CGRect(x: -r * 0.75, y: -r * 0.28, width: r * 0.95, height: r * 0.58))
-                          wingLayer.fill(wing, with: .color(judeWing))
-                          wingLayer.stroke(wing, with: .color(outline), lineWidth: 2.5)
+                      for row in 0..<8 {
+                          for col in 0..<8 {
+                              let rect = CGRect(x: -r + CGFloat(col) * px, y: -r + CGFloat(row) * px,
+                                                width: px + 0.5, height: px + 0.5)
+                              layer.fill(Path(rect), with: .color(judeColors[row][col]))
+                          }
                       }
                   }
               }
@@ -1209,18 +1321,34 @@ jobs:
           """Draws the Flappy Jude app icon (1024x1024, no transparency).
 
           Usage: python3 make_icon.py <output.png>
-          If Pillow is missing, it writes a plain orange icon so the build still works.
+          If Pillow is missing, it writes a plain icon so the build still works.
           """
+          import math
           import sys
 
           OUT = sys.argv[1]
+
+          FACE = [
+              [0x3a3789, 0x3a3789, 0x343272, 0x3a4389, 0x3a4389, 0x3a4389, 0x343272, 0x3a3789],
+              [0x3a3789, 0x3a4389, 0x3a4389, 0x3a4389, 0x3a4389, 0x3a4389, 0x3a4389, 0x3a3789],
+              [0x000000, 0x000000, 0x000000, 0x3a4389, 0x3a4389, 0x000000, 0x000000, 0x000000],
+              [0x000000, 0xffffff, 0xffffff, 0x3a4389, 0x3a4389, 0xffffff, 0xffffff, 0x000000],
+              [0x000000, 0xffffff, 0xff0079, 0x3a4389, 0x3a4389, 0xff0079, 0xffffff, 0x000000],
+              [0x3a3789, 0xa3a2a2, 0xa3a2a2, 0x000000, 0x000000, 0xa3a2a2, 0xa3a2a2, 0x3a3789],
+              [0x28274b, 0x919090, 0x919090, 0x919090, 0x919090, 0x919090, 0x919090, 0x28274b],
+              [0x311f3c, 0x180f18, 0x180f18, 0x180f18, 0x180f18, 0x180f18, 0x180f18, 0x311f3c],
+          ]
+
+
+          def rgb(h):
+              return ((h >> 16) & 255, (h >> 8) & 255, h & 255)
 
 
           def plain_icon(path):
               import struct
               import zlib
               size = 1024
-              row = b"\x00" + bytes([255, 158, 41]) * size
+              row = b"\x00" + bytes([245, 135, 90]) * size
               raw = row * size
 
               def chunk(kind, data):
@@ -1233,99 +1361,107 @@ jobs:
               png += chunk(b"IEND", b"")
               with open(path, "wb") as f:
                   f.write(png)
-              print("Pillow not found - wrote a plain orange icon")
+              print("Pillow not found - wrote a plain icon")
 
 
           try:
-              from PIL import Image, ImageDraw, ImageFont
+              from PIL import Image, ImageDraw
           except ImportError:
               plain_icon(OUT)
               sys.exit(0)
 
-          S = 2048  # draw big, shrink at the end for smooth edges
+          S = 1024
           img = Image.new("RGB", (S, S))
           d = ImageDraw.Draw(img)
-          ink = (41, 31, 51)
+          ground = 860
 
-          # sky gradient
-          top, bottom = (84, 178, 247), (194, 235, 255)
-          for y in range(S):
-              t = y / S
-              c = tuple(int(top[i] + (bottom[i] - top[i]) * t) for i in range(3))
-              d.line([(0, y), (S, y)], fill=c)
+          # sunrise sky
+          stops = [(0.0, 0x23244f), (0.30, 0x4b3a78), (0.58, 0xc0567a), (0.78, 0xf5875a), (1.0, 0xffc062)]
+          for y in range(ground):
+              t = y / ground
+              for i in range(len(stops) - 1):
+                  if stops[i][0] <= t <= stops[i + 1][0]:
+                      a, b = stops[i], stops[i + 1]
+                      f = (t - a[0]) / (b[0] - a[0])
+                      ca, cb = rgb(a[1]), rgb(b[1])
+                      d.line([(0, y), (S, y)], fill=tuple(int(ca[k] + (cb[k] - ca[k]) * f) for k in range(3)))
+                      break
+
+          # square sun with blocky glow
+          sx, sy, ss = 330, 560, 150
+          glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+          g = ImageDraw.Draw(glow)
+          for grow, alpha in [(120, 30), (72, 46), (32, 70)]:
+              s = ss + grow * 2
+              g.rectangle([sx - s // 2, sy - s // 2, sx + s // 2, sy + s // 2], fill=(255, 210, 122, alpha))
+          img.paste(glow, (0, 0), glow)
+          d.rectangle([sx - ss // 2, sy - ss // 2, sx + ss // 2, sy + ss // 2], fill=rgb(0xffcf4a))
+          d.rectangle([sx - ss // 2 + 20, sy - ss // 2 + 20, sx + ss // 2 - 20, sy + ss // 2 - 20], fill=rgb(0xfff4b8))
+
+          # blocky clouds
+          for cx, cy, b in [(70, 170, 26), (640, 110, 22)]:
+              d.rectangle([cx, cy, cx + b * 8, cy + b], fill=rgb(0xffe3e0))
+              d.rectangle([cx + b * 2, cy - b, cx + b * 6, cy], fill=rgb(0xffe3e0))
+              d.rectangle([cx - b, cy + b, cx + b * 9, cy + b * 2], fill=rgb(0xf2a7a8))
+
+          # blocky mountains
+          for base, wave, color, salt in [(260, 120, 0x7a4f8a, 0.0), (140, 80, 0x4a3263, 2.7)]:
+              for i in range(0, S // 48 + 1):
+                  h = base + math.sin(i * 0.7 + salt) * wave * 0.6 + math.sin(i * 1.8 + salt * 2) * wave * 0.4
+                  h = round(h / 24) * 24
+                  d.rectangle([i * 48, ground - h, i * 48 + 48, ground], fill=rgb(color))
+
+          # pointed dripstone (hanging + standing) on the right
+          P = 12
+          pattern = [0, 2, 3, 2, 1, 2, 3, 3, 2, 1, 2, 0]
+          shades = {0: rgb(0x4a382e), 1: rgb(0x6a5244), 2: rgb(0x8c6e5c), 3: rgb(0xae8f78)}
+          dx = 820
 
 
-          def cloud(x, y, s):
-              for (dx, dy, w, h) in [(0, 0, 280, 136), (88, -64, 200, 168), (176, -8, 224, 128)]:
-                  d.ellipse([x + dx * s, y + dy * s, x + (dx + w) * s, y + (dy + h) * s], fill=(255, 255, 255))
+          def drip_body(top, bottom):
+              for c in range(12):
+                  d.rectangle([dx + c * P, top, dx + (c + 1) * P - 1, bottom], fill=shades[pattern[c]])
 
 
-          cloud(140, 300, 1.2)
-          cloud(1250, 520, 0.9)
+          def drip_tip(start, down):
+              for k in range(5):
+                  w = 10 - 2 * k if down else 2 + 2 * k
+                  first = (12 - w) // 2
+                  y = start + k * P * 2
+                  for c in range(first, first + w):
+                      s = 0 if c in (first, first + w - 1) else pattern[c]
+                      d.rectangle([dx + c * P, y, dx + (c + 1) * P - 1, y + P * 2 - 1], fill=shades[s])
 
-          # ground
-          gy = 1640
-          d.rectangle([0, gy, S, S], fill=(158, 110, 69))
-          d.rectangle([0, gy, S, gy + 64], fill=(92, 191, 69))
-          for x in range(0, S, 160):
-              d.rectangle([x, gy + 64, x + 56, gy + 96], fill=(92, 191, 69))
-              d.rectangle([x + 32, gy + 170, x + 56, gy + 194], fill=(128, 84, 51))
-          d.rectangle([0, gy, S, gy + 14], fill=(140, 224, 102))
-          d.line([(0, gy), (S, gy)], fill=ink, width=12)
 
-          # brick towers on the right
-          tx, tw = 1560, 300
-          gap_bottom = 1060
-          d.rectangle([tx, gap_bottom + 100, tx + tw, gy], fill=(214, 102, 74), outline=ink, width=12)
-          d.rectangle([tx + 24, gap_bottom + 100, tx + 56, gy], fill=(242, 140, 107))
-          for i, y in enumerate(range(gap_bottom + 180, gy, 80)):
-              d.line([(tx, y), (tx + tw, y)], fill=(140, 56, 46), width=8)
-              jx = tx + (100 if i % 2 == 0 else 200)
-              d.line([(jx, y - 80), (jx, y)], fill=(140, 56, 46), width=8)
-          d.rounded_rectangle([tx - 28, gap_bottom, tx + tw + 28, gap_bottom + 104], radius=20,
-                              fill=(179, 179, 194), outline=ink, width=12)
-          d.rectangle([tx, -20, tx + tw, 300], fill=(214, 102, 74), outline=ink, width=12)
-          d.rectangle([tx + 24, 0, tx + 56, 300], fill=(242, 140, 107))
-          d.rounded_rectangle([tx - 28, 300, tx + tw + 28, 404], radius=20,
-                              fill=(179, 179, 194), outline=ink, width=12)
+          drip_body(0, 200)
+          drip_tip(200, True)
+          drip_tip(640, False)
+          drip_body(760, ground)
 
-          # Jude
-          J = Image.new("RGBA", (1400, 1400), (0, 0, 0, 0))
-          j = ImageDraw.Draw(J)
-          cx, cy, r = 700, 700, 460
-          j.ellipse([cx - r, cy - r, cx + r, cy + r], fill=(255, 158, 41), outline=ink, width=36)
-          j.ellipse([cx - r * 0.7, cy + r * 0.05, cx + r * 0.6, cy + r * 0.9], fill=(255, 217, 140))
+          # grass block ground
+          d.rectangle([0, ground, S, S], fill=rgb(0x8a5d3b))
+          d.rectangle([0, ground, S, ground + 24], fill=rgb(0x5cad3c))
+          for c in range(0, S // P + 1):
+              h = (c * 29) % 7
+              if h < 3:
+                  d.rectangle([c * P, ground + 24, c * P + P - 1, ground + 24 + P * (h % 2 + 1)], fill=rgb(0x5cad3c))
+              for r in range(4, 14):
+                  v = (c * 7 + r * 19) % 9
+                  if v == 0:
+                      d.rectangle([c * P, ground + r * P, c * P + P - 1, ground + r * P + P - 1], fill=rgb(0x6b4529))
 
-          font = None
-          for path in ["/System/Library/Fonts/Supplemental/Arial Rounded Bold.ttf",
-                       "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
-                       "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"]:
-              try:
-                  font = ImageFont.truetype(path, 300)
-                  break
-              except OSError:
-                  pass
-          if font is not None:
-              j.text((cx - r * 0.05, cy + r * 0.47), "J", fill=(204, 92, 13), font=font, anchor="mm")
+          # Jude's head, big and tilted a little
+          head = Image.new("RGBA", (8, 8))
+          for r in range(8):
+              for c in range(8):
+                  head.putpixel((c, r), rgb(FACE[r][c]) + (255,))
+          hs = 440
+          head = head.resize((hs, hs), Image.NEAREST)
+          framed = Image.new("RGBA", (hs + 24, hs + 24), (30, 23, 38, 255))
+          framed.paste(head, (12, 12))
+          framed = framed.rotate(-10, expand=True, resample=Image.NEAREST)
+          img.paste(framed, (300, 260), framed)
 
-          j.ellipse([cx - r, cy - r, cx + r, cy + r], outline=ink, width=36)
-          e = [cx + r * 0.12, cy - r * 0.72, cx + r * 0.9, cy + r * 0.06]
-          j.ellipse(e, fill=(255, 255, 255), outline=ink, width=26)
-          j.ellipse([cx + r * 0.45, cy - r * 0.48, cx + r * 0.77, cy - r * 0.12], fill=ink)
-          beak = [(cx + r * 0.75, cy - r * 0.05), (cx + r * 1.38, cy + r * 0.13), (cx + r * 0.75, cy + r * 0.34)]
-          j.polygon(beak, fill=(242, 64, 51))
-          j.line(beak + [beak[0]], fill=ink, width=26, joint="curve")
-
-          W = Image.new("RGBA", (1400, 1400), (0, 0, 0, 0))
-          w = ImageDraw.Draw(W)
-          w.ellipse([700 - r * 0.75, 700 - r * 0.28, 700 + r * 0.2, 700 + r * 0.3],
-                    fill=(250, 122, 26), outline=ink, width=26)
-          W = W.rotate(25, center=(700, 700), resample=Image.BICUBIC)
-          J.alpha_composite(W, dest=(int(-r * 0.35), int(r * 0.05)))
-          J = J.rotate(12, resample=Image.BICUBIC)
-          img.paste(J, (180, 380), J)
-
-          img = img.resize((1024, 1024), Image.LANCZOS)
           img.save(OUT, "PNG")
           print("Icon saved:", OUT)
           FJ_ICON_END
