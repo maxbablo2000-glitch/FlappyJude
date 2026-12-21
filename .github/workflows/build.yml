@@ -224,7 +224,7 @@ jobs:
               let flapSpeed: CGFloat = -470      // how strong one tap is
               let maxFallSpeed: CGFloat = 720
               let judeRadius: CGFloat = 20
-              let pillarWidth: CGFloat = 48      // dripstone width (16 pixels of 3)
+              let pillarWidth: CGFloat = 54      // dripstone width (18 pixels of 3)
               let gapSize: CGFloat = 175         // space between the two points, bigger = easier
               let pillarSpacing: CGFloat = 240   // space between towers
               let startSpeed: CGFloat = 165      // gets a bit faster as you score
@@ -435,8 +435,8 @@ jobs:
               /// Half the width of the dripstone, measured from its sharp point.
               private func dripHalfWidth(fromPoint d: CGFloat) -> CGFloat {
                   let t = max(0, Double(d) / 3)                       // in dripstone pixels
-                  let pixels = min(8.0, (0.5 + 8 * pow(t / 70, 0.75)).rounded(.down))
-                  return max(1.5, CGFloat(pixels) * 3)
+                  let pixels = min(9.0, 1.0 + 9 * t / 66)
+                  return CGFloat(pixels) * 3
               }
 
               /// Checks Jude against the ground and the pointed dripstone.
@@ -616,7 +616,10 @@ jobs:
               static let pixel: CGFloat = 6
 
               static func hash(_ a: Int, _ b: Int) -> Int {
-                  return ((a &* 73856093) ^ (b &* 19349663)) & 0x7fffffff
+                  var h = UInt32(truncatingIfNeeded: a) &* 374761393 &+ UInt32(truncatingIfNeeded: b) &* 668265263
+                  h = (h ^ (h >> 13)) &* 1274126177
+                  h ^= h >> 16
+                  return Int(h & 0x7fffffff)
               }
 
               static func draw(game: Game, in ctx: inout GraphicsContext, size: CGSize) {
@@ -728,31 +731,34 @@ jobs:
               // MARK: Pointed dripstone
 
               static let dripLengthPx = 300
-              static let dripWidthPx = 16
+              static let dripWidthPx = 18
               static let dripPixel: CGFloat = 3
-              static let dripHexColors: [UInt32] = [0x4b3529, 0x6b4f40, 0x87695a, 0xa48672, 0xbea08a]
+              static let dripHexColors: [UInt32] = [0xa08d71, 0x927965, 0x836356, 0x735450, 0x634a47]
 
-              /// Pixel grid of one dripstone pointing down: -1 = empty, 0...4 = color.
+              /// Pixel grid of one dripstone pointing down: -1 = empty, 0...4 = color (0 = lightest).
+              /// Short sideways streaks, lighter on the left and darker on the right.
               static let dripGrid: [[Int]] = {
+                  let base = [1, 0, 0, 1, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 2, 3, 4]
                   var grid: [[Int]] = []
                   for row in 0..<dripLengthPx {
                       let t = Double(dripLengthPx - 1 - row)   // pixels from the sharp point
-                      var half = Int(min(8.0, (0.5 + 8 * pow(t / 70, 0.75)).rounded(.down)))
-                      if t > 12 && half < 8 && hash(row / 4, 7) % 5 == 0 { half += 1 }
+                      var wl = min(9, Int(1 + 9 * t / 66))
+                      var wr = min(9, Int(1.5 + 9 * (t + 3) / 66))
+                      let bump = hash(row / 3, 5) % 11
+                      if t > 8 && bump == 0 && wl < 9 { wl += 1 }
+                      if t > 8 && bump == 1 && wr < 9 { wr += 1 }
+                      let lo = 9 - wl
+                      let hi = 8 + max(wr, 1)
                       var line = [Int](repeating: -1, count: dripWidthPx)
-                      let lo = half <= 0 ? 7 : 8 - half
-                      let hi = half <= 0 ? 7 : 7 + half
-                      for c in lo...hi {
-                          if c == lo || c == hi {
-                              line[c] = 0
-                              continue
+                      var c = lo - hash(row, 9) % 3
+                      while c <= hi {
+                          let length = 2 + hash(c + 40, row) % 4
+                          let k = hash(c + 77, row * 3) % 8
+                          let shift = k == 0 ? -1 : ((k == 1 || k == 2) ? 1 : 0)
+                          for cc in c..<(c + length) where cc >= lo && cc <= hi {
+                              line[cc] = min(4, max(0, base[cc] + shift))
                           }
-                          let rel = Double(c - lo) / Double(max(1, hi - lo))
-                          var shade = rel < 0.35 ? 3 : (rel < 0.7 ? 2 : 1)
-                          let n = hash(c, row) % 7
-                          if n == 0 { shade += 1 } else if n == 1 { shade -= 1 }
-                          if hash(c * 3, row / 6) % 9 == 0 { shade -= 1 }
-                          line[c] = min(4, max(1, shade))
+                          c += length
                       }
                       grid.append(line)
                   }
@@ -1423,8 +1429,8 @@ jobs:
               [0x311f3c, 0x180f18, 0x180f18, 0x180f18, 0x180f18, 0x180f18, 0x180f18, 0x311f3c],
           ]
           SKY = [(0.0, 0x1f1840), (0.25, 0x3b2763), (0.50, 0x7a3f86), (0.68, 0xc45a84), (0.84, 0xee8461), (1.0, 0xffb36b)]
-          DRIP_COLORS = [0x4b3529, 0x6b4f40, 0x87695a, 0xa48672, 0xbea08a]
-          DRIP_LEN, DRIP_W = 300, 16
+          DRIP_COLORS = [0xa08d71, 0x927965, 0x836356, 0x735450, 0x634a47]
+          DRIP_LEN, DRIP_W = 300, 18
 
 
           def rgb(h):
@@ -1432,36 +1438,36 @@ jobs:
 
 
           def hsh(a, b):
-              return ((a * 73856093) ^ (b * 19349663)) & 0x7FFFFFFF
+              h = (a * 374761393 + b * 668265263) & 0xFFFFFFFF
+              h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF
+              h ^= h >> 16
+              return h & 0x7FFFFFFF
 
 
           def drip_grid():
+              # lighter on the left, darker on the right (0 = lightest)
+              base = [1, 0, 0, 1, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 2, 3, 4]
               grid = []
               for row in range(DRIP_LEN):
-                  t = DRIP_LEN - 1 - row
-                  half = int(min(8.0, math.floor(0.5 + 8 * (t / 70.0) ** 0.75)))
-                  jag = hsh(row // 4, 7) % 5
-                  if t > 12 and half < 8 and jag == 0:
-                      half += 1
+                  t = DRIP_LEN - 1 - row                       # pixels from the sharp point
+                  wl = min(9, int(1 + 9 * t / 66))
+                  wr = min(9, int(1.5 + 9 * (t + 3) / 66))
+                  bump = hsh(row // 3, 5) % 11
+                  if t > 8 and bump == 0 and wl < 9:
+                      wl += 1
+                  if t > 8 and bump == 1 and wr < 9:
+                      wr += 1
+                  lo, hi = 9 - wl, 8 + max(wr, 1)
                   line = [-1] * DRIP_W
-                  if half <= 0:
-                      lo, hi = 7, 7
-                  else:
-                      lo, hi = 8 - half, 7 + half
-                  for c in range(lo, hi + 1):
-                      if c == lo or c == hi:
-                          line[c] = 0
-                          continue
-                      rel = (c - lo) / max(1, hi - lo)
-                      shade = 3 if rel < 0.35 else (2 if rel < 0.7 else 1)
-                      n = hsh(c, row) % 7
-                      if n == 0:
-                          shade += 1
-                      elif n == 1:
-                          shade -= 1
-                      if hsh(c * 3, row // 6) % 9 == 0:
-                          shade -= 1
-                      line[c] = min(4, max(1, shade))
+                  c = lo - (hsh(row, 9) % 3)                   # dashes start at different places each row
+                  while c <= hi:
+                      length = 2 + hsh(c + 40, row) % 4        # short sideways streaks
+                      k = hsh(c + 77, row * 3) % 8
+                      shift = -1 if k == 0 else (1 if k in (1, 2) else 0)
+                      for cc in range(c, c + length):
+                          if lo <= cc <= hi:
+                              line[cc] = min(4, max(0, base[cc] + shift))
+                      c += length
                   grid.append(line)
               return grid
 
