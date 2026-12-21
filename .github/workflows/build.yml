@@ -227,9 +227,8 @@ jobs:
               let flapSpeed: CGFloat = -470      // how strong one tap is
               let maxFallSpeed: CGFloat = 720
               let judeRadius: CGFloat = 20
-              let pillarWidth: CGFloat = 72      // dripstone width (12 pixels of 6)
-              let tipLength: CGFloat = 60        // the pointy end of the dripstone
-              let gapSize: CGFloat = 180         // space between the two points, bigger = easier
+              let pillarWidth: CGFloat = 48      // one dripstone block (16 pixels of 3)
+              let gapSize: CGFloat = 175         // space between the two points, bigger = easier
               let pillarSpacing: CGFloat = 240   // space between towers
               let startSpeed: CGFloat = 165      // gets a bit faster as you score
               let groundHeight: CGFloat = 96
@@ -415,8 +414,8 @@ jobs:
 
               /// Picks where the next gap is, never too far from the last one.
               private func nextGapCenter(after previous: CGFloat) -> CGFloat {
-                  let highestCenter = gapSize / 2 + 90
-                  let lowestCenter = groundY - gapSize / 2 - 90
+                  let highestCenter = gapSize / 2 + 192
+                  let lowestCenter = groundY - gapSize / 2 - 192
                   guard lowestCenter > highestCenter else { return size.height / 2 }
                   let maxJump: CGFloat = 180
                   let low = max(highestCenter, previous - maxJump)
@@ -436,34 +435,43 @@ jobs:
                   }
               }
 
-              /// Checks Jude against the ground and the dripstone (thick part + pointy tip).
+              /// Half the width of the dripstone, measured from its sharp point.
+              private func dripHalfWidth(fromPoint d: CGFloat) -> CGFloat {
+                  if d < 12 { return 1.5 }
+                  if d < 30 { return 3 }
+                  if d < 63 { return 6 }
+                  if d < 78 { return 9 }
+                  return 12
+              }
+
+              /// Checks Jude against the ground and the pointed dripstone.
               private func isHittingSomething() -> Bool {
                   if judeY + judeRadius >= groundY { return true }
                   let r = judeRadius * 0.8   // a little forgiving
-                  let half = pillarWidth / 2
-                  let tipHalf = half - 6
+                  let headTop = judeY - r
+                  let headBottom = judeY + r
                   for p in pillars {
-                      let dx = abs(judeX - (p.x + half))
-                      if dx >= half + r { continue }
+                      let dx = abs(judeX - (p.x + pillarWidth / 2))
+                      if dx >= pillarWidth / 2 + r { continue }
                       let gapTop = p.gapCenter - gapSize / 2
                       let gapBottom = p.gapCenter + gapSize / 2
 
-                      // hanging dripstone: thick part, then a point ending at gapTop
-                      let topTipStart = gapTop - tipLength
-                      if judeY - r < topTipStart { return true }
-                      if judeY - r < gapTop {
-                          let y = max(judeY - r, topTipStart)
-                          let width = tipHalf * (gapTop - y) / tipLength
-                          if dx < width + r { return true }
+                      // hanging dripstone (block at the top, point facing down)
+                      if headTop < gapTop {
+                          var half = dripHalfWidth(fromPoint: gapTop - headTop)
+                          if headTop < 72 { half = max(half, 15) }
+                          if headTop < 60 { half = max(half, 18) }
+                          if headTop < 48 { half = max(half, 24) }
+                          if dx < half + r { return true }
                       }
 
-                      // standing dripstone: point starts at gapBottom, thick part below
-                      let bottomTipEnd = gapBottom + tipLength
-                      if judeY + r > bottomTipEnd { return true }
-                      if judeY + r > gapBottom {
-                          let y = min(judeY + r, bottomTipEnd)
-                          let width = tipHalf * (y - gapBottom) / tipLength
-                          if dx < width + r { return true }
+                      // standing dripstone (block on the ground, point facing up)
+                      if headBottom > gapBottom {
+                          var half = dripHalfWidth(fromPoint: headBottom - gapBottom)
+                          if headBottom > groundY - 72 { half = max(half, 15) }
+                          if headBottom > groundY - 60 { half = max(half, 18) }
+                          if headBottom > groundY - 48 { half = max(half, 24) }
+                          if dx < half + r { return true }
                       }
                   }
                   return false
@@ -560,11 +568,129 @@ jobs:
               static let mountainNear = Color(hex: 0x4a3263)
               static let outline = Color(hex: 0x1e1726)
 
-              // Pointed dripstone
-              static let dripMid = Color(hex: 0x8c6e5c)
-              static let dripLight = Color(hex: 0xae8f78)
-              static let dripDark = Color(hex: 0x6a5244)
-              static let dripEdge = Color(hex: 0x4a382e)
+              // Pointed dripstone colors (o = outline, d = dark, m = mid, l = light, h = highlight)
+              static let dripPalette: [Character: Color] = [
+                  "o": Color(hex: 0x3f2e25),
+                  "d": Color(hex: 0x654b3d),
+                  "m": Color(hex: 0x8b6c58),
+                  "l": Color(hex: 0xa98a73),
+                  "h": Color(hex: 0xc4a78d),
+              ]
+
+              // 16 x 16 pixel pieces of a dripstone, all pointing down
+              static let dripSprites: [String: [String]] = [
+                  "block": [
+                      "hllmmldmmddlmhmm",
+                      "mlhllldllmmldmmh",
+                      "mlmmhlmlmmlmdmmd",
+                      "mmmmlmhlmlllmmld",
+                      "mmdmldmmhlmlmlmm",
+                      "mddlmdmmmmhmmmml",
+                      "mddmmdmddmldhmml",
+                      "dhmmddmddlmdmmhm",
+                      "ddmhddddmmmmmddl",
+                      "ddldmhddmmddmdml",
+                      "ddmdmddhlddddmmm",
+                      "dmmmlmddmhmdddmm",
+                      "mmmlmmdmmmlhmdld",
+                      "hmmmmddmmmlmdhmm",
+                      "mmhmmddmmmmmdmdh",
+                      "dddddddddddddddd",
+                  ],
+                  "base": [
+                      "..odmlhmmldmdo..",
+                      "..odmlhlmmdmdo..",
+                      "..odmlhmmldmdo..",
+                      "..odmlhlmmdmdo..",
+                      "...odmlhmlmdo...",
+                      "...odmlhmlmdo...",
+                      "...odmhlmmldo...",
+                      "...odmlhmlmdo...",
+                      "....odlhmmdo....",
+                      "....odmlhmdo....",
+                      "....odmlhmdo....",
+                      "....odlhmmdo....",
+                      "....odmlhmdo....",
+                      "....odlhmmdo....",
+                      "....odmlhmdo....",
+                      "....odmlhmdo....",
+                  ],
+                  "middle": [
+                      "....odmlhmdo....",
+                      "....odlhmmdo....",
+                      "...oddmlhmdo....",
+                      "...oddlhmmdo....",
+                      "....odmlhmdo....",
+                      "....odmlhmdo....",
+                      "....odlhmmddo...",
+                      "....odmlhmdo....",
+                      "....odlhmmdo....",
+                      "...oddmlhmdo....",
+                      "....odmlhmdo....",
+                      "....odlhmmdo....",
+                      "....odmlhmddo...",
+                      "....odlhmmddo...",
+                      "....odmlhmdo....",
+                      "....odmlhmdo....",
+                  ],
+                  "frustum": [
+                      "....odmlhmdo....",
+                      "....odlhmmdo....",
+                      "....odmlhmdo....",
+                      "....odlhmmdo....",
+                      "....odmlhmdo....",
+                      "....odmlhmdo....",
+                      ".....odlhmo.....",
+                      ".....omlhdo.....",
+                      ".....odlhmo.....",
+                      ".....omlhdo.....",
+                      ".....omlhdo.....",
+                      "......omlo......",
+                      "......olmo......",
+                      "......omlo......",
+                      "......olmo......",
+                      "......olmo......",
+                  ],
+                  "tip": [
+                      "......olmo......",
+                      "......omlo......",
+                      "......olmo......",
+                      "......omlo......",
+                      "......olmo......",
+                      "......olmo......",
+                      ".......ol.......",
+                      ".......od.......",
+                      ".......ol.......",
+                      ".......od.......",
+                      ".......od.......",
+                      ".......ol.......",
+                      ".......o........",
+                      ".......o........",
+                      ".......o........",
+                      ".......o........",
+                  ],
+              ]
+
+              /// Each piece turned into one shape per color, 3 points per pixel (48 x 48).
+              static let dripPaths: [String: [(Color, Path)]] = {
+                  var result: [String: [(Color, Path)]] = [:]
+                  for (name, rows) in dripSprites {
+                      var byChar: [Character: Path] = [:]
+                      for (r, line) in rows.enumerated() {
+                          for (c, ch) in line.enumerated() where ch != "." {
+                              byChar[ch, default: Path()].addRect(CGRect(x: CGFloat(c) * 3, y: CGFloat(r) * 3, width: 3, height: 3))
+                          }
+                      }
+                      var parts: [(Color, Path)] = []
+                      for (ch, path) in byChar {
+                          if let color = dripPalette[ch] {
+                              parts.append((color, path))
+                          }
+                      }
+                      result[name] = parts
+                  }
+                  return result
+              }()
 
               // Grass block ground
               static let grass = Color(hex: 0x5cad3c)
@@ -658,84 +784,64 @@ jobs:
 
               // MARK: Pointed dripstone
 
-              static func shade(forColumn c: Int) -> Int {
-                  // 0 = edge, 1 = dark, 2 = mid, 3 = light
-                  let pattern = [0, 2, 3, 2, 1, 2, 3, 3, 2, 1, 2, 0]
-                  return pattern[min(max(c, 0), pattern.count - 1)]
-              }
+              static let blockSize: CGFloat = 48
 
-              static func color(forShade s: Int) -> Color {
-                  switch s {
-                  case 0: return dripEdge
-                  case 1: return dripDark
-                  case 3: return dripLight
-                  default: return dripMid
+              static func drawSprite(_ ctx: inout GraphicsContext, _ name: String, x: CGFloat, y: CGFloat,
+                                     flip: Bool, clip: CGRect? = nil) {
+                  guard let parts = dripPaths[name] else { return }
+                  var c = ctx
+                  if let clip = clip {
+                      c.clip(to: Path(clip))
+                  }
+                  if flip {
+                      c.translateBy(x: x, y: y + blockSize)
+                      c.scaleBy(x: 1, y: -1)
+                  } else {
+                      c.translateBy(x: x, y: y)
+                  }
+                  for (color, path) in parts {
+                      c.fill(path, with: .color(color))
                   }
               }
 
               static func drawDripstones(_ ctx: inout GraphicsContext, pillar p: Pillar, game: Game, groundY: CGFloat) {
+                  let B = blockSize
+                  let x = p.x
                   let gapTop = p.gapCenter - game.gapSize / 2
                   let gapBottom = p.gapCenter + game.gapSize / 2
-                  let tip = game.tipLength
 
-                  // hanging from the top
-                  let topBodyEnd = gapTop - tip
-                  if topBodyEnd > -12 {
-                      drawDripBody(&ctx, x: p.x, top: -12, bottom: topBodyEnd, seed: p.seed)
-                  }
-                  drawDripTip(&ctx, x: p.x, start: topBodyEnd, pointingDown: true)
-
-                  // standing on the ground
-                  let bottomBodyStart = gapBottom + tip
-                  drawDripTip(&ctx, x: p.x, start: gapBottom, pointingDown: false)
-                  if bottomBodyStart < groundY {
-                      drawDripBody(&ctx, x: p.x, top: bottomBodyStart, bottom: groundY, seed: p.seed + 7)
-                  }
-              }
-
-              static func drawDripBody(_ ctx: inout GraphicsContext, x: CGFloat, top: CGFloat, bottom: CGFloat, seed: Int) {
-                  let P = pixel
-                  let height = bottom - top
-                  guard height > 0 else { return }
-
-                  var paths = [Path(), Path(), Path(), Path()]
-                  for c in 0..<12 {
-                      paths[shade(forColumn: c)].addRect(CGRect(x: x + CGFloat(c) * P, y: top, width: P, height: height))
-                  }
-                  // little spots so it looks like stone
-                  let rows = Int((height / P).rounded(.up))
-                  for r in 0..<rows {
-                      for c in 1..<11 {
-                          let h = (r * 7 + c * 13 + seed * 31) % 11
-                          if h == 0 || h == 6 {
-                              let rect = CGRect(x: x + CGFloat(c) * P, y: top + CGFloat(r) * P,
-                                                width: P, height: min(P, bottom - (top + CGFloat(r) * P)))
-                              paths[h == 0 ? 1 : 3].addRect(rect)
-                          }
+                  // hanging from a dripstone block at the top, point facing down
+                  let topMidStart = B * 2
+                  let topMidEnd = gapTop - B * 2
+                  if topMidEnd > topMidStart {
+                      let area = CGRect(x: x - 8, y: topMidStart, width: B + 16, height: topMidEnd - topMidStart)
+                      var y = topMidStart
+                      while y < topMidEnd {
+                          drawSprite(&ctx, "middle", x: x, y: y, flip: false, clip: area)
+                          y += B
                       }
                   }
-                  for s in 0..<4 {
-                      ctx.fill(paths[s], with: .color(color(forShade: s)))
-                  }
-              }
+                  drawSprite(&ctx, "base", x: x, y: B, flip: false)
+                  drawSprite(&ctx, "frustum", x: x, y: gapTop - B * 2, flip: false)
+                  drawSprite(&ctx, "tip", x: x, y: gapTop - B, flip: false)
+                  drawSprite(&ctx, "block", x: x, y: 0, flip: false)
+                  drawSprite(&ctx, "block", x: x, y: -B, flip: false)
 
-              /// The pointy end: 5 steps, each 2 pixels tall and 2 pixels thinner.
-              static func drawDripTip(_ ctx: inout GraphicsContext, x: CGFloat, start: CGFloat, pointingDown: Bool) {
-                  let P = pixel
-                  var paths = [Path(), Path(), Path(), Path()]
-                  for k in 0..<5 {
-                      let widthInPixels = pointingDown ? 10 - 2 * k : 2 + 2 * k
-                      let firstCol = (12 - widthInPixels) / 2
-                      let y = start + CGFloat(k) * P * 2
-                      for c in firstCol..<(firstCol + widthInPixels) {
-                          var s = shade(forColumn: c)
-                          if c == firstCol || c == firstCol + widthInPixels - 1 { s = 0 }
-                          paths[s].addRect(CGRect(x: x + CGFloat(c) * P, y: y, width: P, height: P * 2))
+                  // standing on a dripstone block on the ground, point facing up
+                  let bottomMidStart = gapBottom + B * 2
+                  let bottomMidEnd = groundY - B * 2
+                  if bottomMidEnd > bottomMidStart {
+                      let area = CGRect(x: x - 8, y: bottomMidStart, width: B + 16, height: bottomMidEnd - bottomMidStart)
+                      var y = bottomMidEnd - B
+                      while y + B > bottomMidStart {
+                          drawSprite(&ctx, "middle", x: x, y: y, flip: true, clip: area)
+                          y -= B
                       }
                   }
-                  for s in 0..<4 {
-                      ctx.fill(paths[s], with: .color(color(forShade: s)))
-                  }
+                  drawSprite(&ctx, "base", x: x, y: groundY - B * 2, flip: true)
+                  drawSprite(&ctx, "frustum", x: x, y: gapBottom + B, flip: true)
+                  drawSprite(&ctx, "tip", x: x, y: gapBottom, flip: true)
+                  drawSprite(&ctx, "block", x: x, y: groundY - B, flip: false)
               }
 
               // MARK: Ground
@@ -1412,31 +1518,126 @@ jobs:
                   d.rectangle([i * 48, ground - h, i * 48 + 48, ground], fill=rgb(color))
 
           # pointed dripstone (hanging + standing) on the right
-          P = 12
-          pattern = [0, 2, 3, 2, 1, 2, 3, 3, 2, 1, 2, 0]
-          shades = {0: rgb(0x4a382e), 1: rgb(0x6a5244), 2: rgb(0x8c6e5c), 3: rgb(0xae8f78)}
+          DRIP_COLORS = {
+              'o': (63, 46, 37),
+              'd': (101, 75, 61),
+              'm': (139, 108, 88),
+              'l': (169, 138, 115),
+              'h': (196, 167, 141),
+          }
+          DRIP = {
+              'block': [
+                  'hllmmldmmddlmhmm',
+                  'mlhllldllmmldmmh',
+                  'mlmmhlmlmmlmdmmd',
+                  'mmmmlmhlmlllmmld',
+                  'mmdmldmmhlmlmlmm',
+                  'mddlmdmmmmhmmmml',
+                  'mddmmdmddmldhmml',
+                  'dhmmddmddlmdmmhm',
+                  'ddmhddddmmmmmddl',
+                  'ddldmhddmmddmdml',
+                  'ddmdmddhlddddmmm',
+                  'dmmmlmddmhmdddmm',
+                  'mmmlmmdmmmlhmdld',
+                  'hmmmmddmmmlmdhmm',
+                  'mmhmmddmmmmmdmdh',
+                  'dddddddddddddddd',
+              ],
+              'base': [
+                  '..odmlhmmldmdo..',
+                  '..odmlhlmmdmdo..',
+                  '..odmlhmmldmdo..',
+                  '..odmlhlmmdmdo..',
+                  '...odmlhmlmdo...',
+                  '...odmlhmlmdo...',
+                  '...odmhlmmldo...',
+                  '...odmlhmlmdo...',
+                  '....odlhmmdo....',
+                  '....odmlhmdo....',
+                  '....odmlhmdo....',
+                  '....odlhmmdo....',
+                  '....odmlhmdo....',
+                  '....odlhmmdo....',
+                  '....odmlhmdo....',
+                  '....odmlhmdo....',
+              ],
+              'middle': [
+                  '....odmlhmdo....',
+                  '....odlhmmdo....',
+                  '...oddmlhmdo....',
+                  '...oddlhmmdo....',
+                  '....odmlhmdo....',
+                  '....odmlhmdo....',
+                  '....odlhmmddo...',
+                  '....odmlhmdo....',
+                  '....odlhmmdo....',
+                  '...oddmlhmdo....',
+                  '....odmlhmdo....',
+                  '....odlhmmdo....',
+                  '....odmlhmddo...',
+                  '....odlhmmddo...',
+                  '....odmlhmdo....',
+                  '....odmlhmdo....',
+              ],
+              'frustum': [
+                  '....odmlhmdo....',
+                  '....odlhmmdo....',
+                  '....odmlhmdo....',
+                  '....odlhmmdo....',
+                  '....odmlhmdo....',
+                  '....odmlhmdo....',
+                  '.....odlhmo.....',
+                  '.....omlhdo.....',
+                  '.....odlhmo.....',
+                  '.....omlhdo.....',
+                  '.....omlhdo.....',
+                  '......omlo......',
+                  '......olmo......',
+                  '......omlo......',
+                  '......olmo......',
+                  '......olmo......',
+              ],
+              'tip': [
+                  '......olmo......',
+                  '......omlo......',
+                  '......olmo......',
+                  '......omlo......',
+                  '......olmo......',
+                  '......olmo......',
+                  '.......ol.......',
+                  '.......od.......',
+                  '.......ol.......',
+                  '.......od.......',
+                  '.......od.......',
+                  '.......ol.......',
+                  '.......o........',
+                  '.......o........',
+                  '.......o........',
+                  '.......o........',
+              ],
+          }
+
+
+          def sprite(name, x, y, flip=False, P=6):
+              rows = DRIP[name]
+              for r, line in enumerate(rows):
+                  rr = 15 - r if flip else r
+                  for c, ch in enumerate(line):
+                      if ch != '.':
+                          d.rectangle([x + c * P, y + rr * P, x + c * P + P - 1, y + rr * P + P - 1], fill=DRIP_COLORS[ch])
+
+
           dx = 820
-
-
-          def drip_body(top, bottom):
-              for c in range(12):
-                  d.rectangle([dx + c * P, top, dx + (c + 1) * P - 1, bottom], fill=shades[pattern[c]])
-
-
-          def drip_tip(start, down):
-              for k in range(5):
-                  w = 10 - 2 * k if down else 2 + 2 * k
-                  first = (12 - w) // 2
-                  y = start + k * P * 2
-                  for c in range(first, first + w):
-                      s = 0 if c in (first, first + w - 1) else pattern[c]
-                      d.rectangle([dx + c * P, y, dx + (c + 1) * P - 1, y + P * 2 - 1], fill=shades[s])
-
-
-          drip_body(0, 200)
-          drip_tip(200, True)
-          drip_tip(640, False)
-          drip_body(760, ground)
+          sprite('block', dx, 0)
+          sprite('base', dx, 96)
+          sprite('frustum', dx, 192)
+          sprite('tip', dx, 288)
+          sprite('tip', dx, 476, flip=True)
+          sprite('frustum', dx, 572, flip=True)
+          sprite('base', dx, 668, flip=True)
+          sprite('block', dx, 764)
+          P = 12
 
           # grass block ground
           d.rectangle([0, ground, S, S], fill=rgb(0x8a5d3b))
